@@ -17,9 +17,10 @@ test('sidebar shows Herdr-style agent summary, active bar, and states within wid
     receipts: new Map(),
     waiting: new Map([['t2', [{ id: 'w1' }]]]),
   };
-  const lines = renderSidebar({ host, selectedId: 't1', width: 28, height: 16, paint });
+  const lines = renderSidebar({ host, selectedId: 't1', width: 28, height: 18, paint });
   assert.ok(lines.every((line) => visibleWidth(line) <= 28));
   const plain = lines.map(stripTerminalSequences).join('\n');
+  assert.match(plain, /╭─+╮/);
   assert.match(plain, /█ ▄▀ ▄▀█ █▀▀ █ █ █▀█ █/);
   assert.match(plain, /AGENTS\s+2/);
   assert.match(plain, /●1\s+▲1/);
