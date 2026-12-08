@@ -2,7 +2,7 @@
 
 # kasuri
 
-Pi と OpenCode 2 のセッションをホストごとに管理するローカル Agent Multiplexer です。設計の正本は [Notion のアーキテクチャ・要件メモ](https://app.notion.com/p/42fd91e669878104951ac6573a11a96f) です。
+Pi と OpenCode 2 のセッションをホストごとに管理するローカル Agent Multiplexer です。
 
 ## 起動
 
