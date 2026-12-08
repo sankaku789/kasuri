@@ -6,6 +6,7 @@ import fcntl
 import os
 from pathlib import Path
 import pty
+import re
 import select
 import struct
 import subprocess
@@ -55,6 +56,10 @@ def run(binary):
         harness.write_text(MOCK_PI)
         harness.chmod(0o700)
         env = {**os.environ, 'KASURI_HOME': str(state), 'KASURI_BIN': binary, 'PATH': tmp + os.pathsep + os.environ['PATH'], 'TERM': 'xterm-256color'}
+        clipboard = root / 'xclip'
+        clipboard.write_text('#!/bin/sh\ncat > "$KASURI_TEST_CLIPBOARD"\n')
+        clipboard.chmod(0o700)
+        env.update(DISPLAY=':fixture', WAYLAND_DISPLAY='', KASURI_TEST_CLIPBOARD=str(root / 'copied'))
         daemon = subprocess.Popen([binary, 'daemon'], env=env)
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack('HHHH', 30, 120, 0, 0))
@@ -95,6 +100,19 @@ def run(binary):
             key(b'\x1b[B\r')
             wait(b'fixture approved')
             wait(b'Completed')
+            # Find the row and column of the rendered assistant response in the PTY frame.
+            before = bytes(stream).rsplit(b'fixture approved', 1)[0]
+            positions = list(re.finditer(rb'\x1b\[(\d+);(\d+)H', before))
+            position = positions[-1]
+            row, col = map(int, position.groups())
+            prefix = re.sub(rb'\x1b\[[0-?]*[ -/]*[@-~]', b'', before[position.end():]).decode()
+            col += sum(2 if ch in '界' else 1 for ch in prefix)
+            mouse = lambda button, x, end='M': f'\x1b[<{button};{x};{row}{end}'.encode()
+            wait(b'Text selected', key(mouse(0, col) + mouse(32, col + 15) + mouse(0, col + 15, 'm')))
+            assert not (root / 'copied').exists(), 'selection unexpectedly auto-copied'
+            wait(b'Copied to clipboard', key(b'\x03'))
+            assert 'fixture approved' in (root / 'copied').read_text()
+            key(mouse(0, col) + mouse(0, col, 'm'))
             wait(b'Running', key(b'cancel fixture\r'))
             wait(b'Interrupted', key(b'\x1b'))
             key(b'\x03')

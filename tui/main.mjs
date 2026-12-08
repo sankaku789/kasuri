@@ -21,7 +21,18 @@ try {
   process.exit(2);
 }
 
-const tui = new TuiAltScreen(new ProcessTerminal(), { copySelection });
+let copyFeedback = '';
+const tui = new TuiAltScreen(new ProcessTerminal(), undefined, undefined, {
+  copyOnSelect: false,
+  async copySelection(text) {
+    copyFeedback = 'Copying…';
+    tui.requestRender();
+    const result = await copySelection(text);
+    copyFeedback = result === true ? 'Copied to clipboard' : String(result || 'Copy failed');
+    tui.requestRender();
+    return result;
+  },
+});
 const paint = createTheme(process.stdout.isTTY && !Object.hasOwn(process.env, 'NO_COLOR'), { appearance: process.env.KASURI_THEME });
 const ink = (role) => (value) => paint(role, value);
 const selectTheme = { selectedPrefix: ink('accent'), selectedText: ink('accent'), description: ink('muted'), scrollInfo: ink('muted'), noMatch: ink('waiting') };
@@ -383,10 +394,12 @@ const screen = {
 
     const phaseRole = host.phase === 'online' ? 'ok' : host.phase === 'offline' ? 'error' : 'waiting';
     const barLeft = `${paint('bold', paint('accent', '◆ Kasuri'))} ${paint('muted', '·')} ${paint(phaseRole, clean(`${host.target.name} ${host.phase}`))}`;
-    const barRight = paint('muted', 'F2 new · F3 threads · F4 respond · F5 settings · F6 tools · F7 sidebar · Tab host');
+    const selection = tui.hasActiveSelection();
+    const copyStatus = selection ? `${copyFeedback ? `${copyFeedback} · ` : ''}Text selected · Ctrl+C copy` : '';
+    const barRight = copyStatus ? paint('accent', copyStatus) : paint('muted', 'F2 new · F3 threads · F4 respond · F5 settings · F6 tools · F7 sidebar · Tab host');
     const barGap = Math.max(2, width - visibleWidth(barLeft) - visibleWidth(barRight));
     const statusBar = truncateToWidth(
-      visibleWidth(barLeft) + 2 + visibleWidth(barRight) <= width ? `${barLeft}${' '.repeat(barGap)}${barRight}` : barLeft,
+      visibleWidth(barLeft) + 2 + visibleWidth(barRight) <= width ? `${barLeft}${' '.repeat(barGap)}${barRight}` : (copyStatus ? barRight : barLeft),
       width,
     );
 
@@ -431,6 +444,7 @@ const screen = {
     return frame;
   },
   handleMouse(event) {
+    if (event.type === 'press' && event.button === 'left') copyFeedback = '';
     if (event.type === 'wheel' && event.wheelDelta) {
       const up = event.wheelDelta < 0;
       if (lastLayout.showSidebar && event.x < lastLayout.sideWidth) {
