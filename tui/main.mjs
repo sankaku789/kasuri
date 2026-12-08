@@ -202,9 +202,11 @@ async function cancelRun(host, id) {
   message = 'Cancellation accepted';
   tui.requestRender();
 }
-async function createThread(host, harness, cwd) {
+async function createThread(host, harness, cwd, title) {
   if (!cwd.trim()) throw new Error('Enter a project path on the selected host.');
-  const created = await request(host, 'thread.create', { harness, cwd: cwd.trim() });
+  const params = { harness, cwd: cwd.trim() };
+  if (title?.trim()) params.title = title.trim();
+  const created = await request(host, 'thread.create', params);
   await refresh(host);
   if (host === current()) {
     threadIndex = Math.max(0, host.threads.findIndex((thread) => thread.id === created.id));
@@ -327,7 +329,6 @@ const screen = {
     } else if (e) {
       pushAlert('waiting', `Action: ${e.title ?? e.action ?? e.method} ${e.message ?? ''} ${JSON.stringify(e.options ?? e.resources ?? e.fields ?? '')} — F4 to respond`, 2);
     }
-    if (composer) pushAlert('accent', `${composer.title} · ${composer.busy ? 'Submitting…' : 'Enter submit · Esc back'}`, 1);
     if (message) pushAlert('muted', message, 2);
 
     const editorRows = input.render(mainWidth);
@@ -393,6 +394,19 @@ const screen = {
       frame = renderModalOverlay(frame, {
         title: clean(dialog.title),
         lines: dialog.list.render(modalWidth),
+        width,
+        paint,
+      });
+    } else if (composer) {
+      const modalWidth = Math.max(28, Math.min(58, width - 10));
+      const lines = [
+        ...(composer.hint ? [paint('muted', clean(composer.hint)), ''] : []),
+        ...input.render(modalWidth),
+      ];
+      frame = renderModalOverlay(frame, {
+        title: clean(composer.title),
+        lines,
+        footer: composer.busy ? 'Submitting…' : 'Enter submit · Esc cancel',
         width,
         paint,
       });
@@ -474,7 +488,18 @@ const screen = {
         const host = current();
         if (!host.adapters.length) message = 'This host reports no available harness adapters.';
         else choose('New thread · choose a harness', host.adapters.map(({ name }) => ({ value: name, label: name })), (harness) => {
-          composer = { title: `Project directory on ${host.target.name} · ${harness}`, submit: (cwd) => createThread(host, harness, cwd) };
+          composer = {
+            title: `Project directory on ${host.target.name} · ${harness}`,
+            hint: 'Enter the absolute path to the project folder',
+            submit: async (cwd) => {
+              if (!cwd.trim()) throw new Error('Enter a project path on the selected host.');
+              composer = {
+                title: `Project name · ${harness}`,
+                hint: 'Optional — leave empty to use the folder name',
+                submit: (title) => createThread(host, harness, cwd, title),
+              };
+            },
+          };
         });
       }
     } else if (input.capturesViewportInput) {
