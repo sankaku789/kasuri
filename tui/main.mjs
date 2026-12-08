@@ -295,7 +295,10 @@ const screen = {
   render(width) {
     const host = current(), t = selected(), id = t?.id;
     const totalRows = Math.max(10, process.stdout.rows || 24);
-    const bodyHeight = Math.max(6, totalRows - 2);
+    const topLogo = width >= 44 && totalRows >= 18
+      ? [...logo.map((line) => paint('accent', line)), paint('border', '─'.repeat(width))]
+      : [];
+    const bodyHeight = Math.max(6, totalRows - topLogo.length - 2);
     const showSidebar = sidebarOpen && !pinned && width >= 76;
     const sideWidth = showSidebar ? Math.min(28, Math.max(22, Math.floor(width * 0.28))) : 0;
     const mainWidth = showSidebar ? width - sideWidth - 3 : width;
@@ -351,9 +354,7 @@ const screen = {
         content.push(line + ' '.repeat(Math.max(0, left - visibleWidth(line))) + paint('border', ' │ ') + (secondary[i] ?? ''));
       }
     } else if (!t) {
-      content = mainWidth >= 44 && capacity >= 8
-        ? ['', ...logo.map((line) => paint('accent', line)), '', paint('muted', 'No thread selected. Press F2 to choose a harness and project.')]
-        : [paint('muted', 'No thread selected. Press F2 to choose a harness and project.')];
+      content = [paint('muted', 'No thread selected. Press F2 to choose a harness and project.')];
     } else {
       content = transcript(host, id, mainWidth, capacity, diff);
     }
@@ -371,7 +372,7 @@ const screen = {
     const bodyRows = [];
     if (showSidebar) {
       const selectedIdx = Math.max(0, host.threads.findIndex((thread) => thread.id === id));
-      lastLayout = { showSidebar: true, sideWidth, headerRows: SIDEBAR_HEADER_ROWS, ...sidebarWindow(host.threads.length, selectedIdx, bodyHeight, SIDEBAR_HEADER_ROWS) };
+      lastLayout = { showSidebar: true, sideWidth, headerRows: topLogo.length + SIDEBAR_HEADER_ROWS, ...sidebarWindow(host.threads.length, selectedIdx, bodyHeight, SIDEBAR_HEADER_ROWS) };
       const side = renderSidebar({ host, selectedId: id, width: sideWidth, height: bodyHeight, paint });
       const divider = paint('border', ' │ ');
       for (let i = 0; i < bodyHeight; i++) {
@@ -392,7 +393,7 @@ const screen = {
       width,
     );
 
-    return [...bodyRows, paint('border', '─'.repeat(width)), statusBar];
+    return [...topLogo, ...bodyRows, paint('border', '─'.repeat(width)), statusBar];
   },
   handleMouse(event) {
     if (event.type === 'wheel' && event.wheelDelta) {
