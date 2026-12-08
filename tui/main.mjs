@@ -10,7 +10,7 @@ import { kasuriLogo } from './logo.mjs';
 import { SIDEBAR_HEADER_ROWS, renderSidebar, sidebarWindow } from './sidebar.mjs';
 import { sidebarThreadIndexAtY } from './mouse.mjs';
 import { renderModalOverlay } from './modal.mjs';
-import { cleanMessage as clean, messageComponent, renderMessage } from './pi-ui/messages.mjs';
+import { cleanMessage as clean, mergeToolEvents, messageComponent, renderMessage } from './pi-ui/messages.mjs';
 
 let targets;
 try {
@@ -164,7 +164,8 @@ function itemText(item) {
 function transcript(host, id, width, capacity, diffText) {
   const key = `${hosts.indexOf(host)}:${id}`;
   const history = host.history.get(id) ?? [];
-  const items = toolsOnly ? history.filter((item) => item.kind === 'tool_call' || item.kind === 'tool_result') : history.filter((item) => item.kind !== 'status');
+  const rawItems = toolsOnly ? history.filter((item) => item.kind === 'tool_call' || item.kind === 'tool_result') : history.filter((item) => item.kind !== 'status');
+  const items = mergeToolEvents(rawItems);
   const rows = diffText === undefined ? items.flatMap((item) => {
     const cacheKey = `${key}:${item.seq}:${toolsOnly}`;
     let component = componentCache.get(cacheKey);
