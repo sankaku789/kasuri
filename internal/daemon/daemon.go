@@ -490,7 +490,15 @@ func (d *Daemon) dispatch(c *client, method string, p json.RawMessage) (any, err
 		if in.Cwd == "" {
 			return nil, text("cwd required")
 		}
-		path, err := filepath.Abs(in.Cwd)
+		cwd := in.Cwd
+		if cwd == "~" || strings.HasPrefix(cwd, "~/") {
+			home, err := os.UserHomeDir()
+			if err != nil {
+				return nil, err
+			}
+			cwd = filepath.Join(home, strings.TrimPrefix(cwd, "~"))
+		}
+		path, err := filepath.Abs(cwd)
 		if err != nil {
 			return nil, err
 		}

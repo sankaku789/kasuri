@@ -491,7 +491,7 @@ const screen = {
         else choose('New thread · choose a harness', host.adapters.map(({ name }) => ({ value: name, label: name })), (harness) => {
           composer = {
             title: `Project directory on ${host.target.name} · ${harness}`,
-            hint: 'Enter the absolute path to the project folder',
+            hint: 'Enter a project path (e.g. ~/projects/kasuri)',
             submit: async (cwd) => {
               if (!cwd.trim()) throw new Error('Enter a project path on the selected host.');
               composer = {

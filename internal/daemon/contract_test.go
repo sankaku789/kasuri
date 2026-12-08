@@ -88,4 +88,12 @@ func TestHelloAndDiffContract(t *testing.T) {
 	if len(d.actors) != 0 {
 		t.Fatal("shell.exec woke a dormant thread")
 	}
+	t.Setenv("HOME", filepath.Dir(repo))
+	tildeCreated, err := invoke("thread.create", harness.Object{"harness": "pi", "cwd": "~/" + filepath.Base(repo)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tildeCreated.(store.Thread).Cwd != repo {
+		t.Fatalf("expected expanded cwd %q, got %q", repo, tildeCreated.(store.Thread).Cwd)
+	}
 }
