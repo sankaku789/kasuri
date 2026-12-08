@@ -11,7 +11,9 @@ export function agentState(label) {
   return { key: 'idle', icon: '○', text: 'idle', role: statusRole(label) };
 }
 
-export function sidebarWindow(total, selectedIndex, height, headerRows = 3) {
+export const SIDEBAR_HEADER_ROWS = 6;
+
+export function sidebarWindow(total, selectedIndex, height, headerRows = SIDEBAR_HEADER_ROWS) {
   if (!total || height <= headerRows) return { start: 0, count: 0 };
   const maxItems = Math.max(1, Math.floor((height - headerRows) / 2));
   const clamped = Math.max(0, Math.min(total - 1, selectedIndex));
@@ -36,10 +38,23 @@ export function renderSidebar({ host, selectedId, width, height, paint }) {
   const counts = { working: 0, blocked: 0, done: 0, failed: 0 };
   for (const { state } of entries) if (state.key in counts) counts[state.key] += 1;
 
+  const inner = Math.max(10, width - 2);
+  const brandText = '◆  K A S U R I';
+  const padLeft = Math.max(1, Math.floor((inner - visibleWidth(brandText)) / 2));
+  const padRight = Math.max(0, inner - padLeft - visibleWidth(brandText));
+  const brandBox = [
+    paint('border', `╭${'─'.repeat(inner)}╮`),
+    `${paint('border', '│')}${' '.repeat(padLeft)}${paint('bold', paint('accent', brandText))}${' '.repeat(padRight)}${paint('border', '│')}`,
+    paint('border', `╰${'─'.repeat(inner)}╯`),
+  ];
+
   const titleLeft = paint('bold', paint('muted', 'AGENTS'));
   const countRight = paint('muted', String(threads.length));
   const gap = Math.max(1, width - visibleWidth(titleLeft) - visibleWidth(countRight));
-  const rows = [truncateToWidth(`${titleLeft}${' '.repeat(gap)}${countRight}`, width)];
+  const rows = [
+    ...brandBox,
+    truncateToWidth(`${titleLeft}${' '.repeat(gap)}${countRight}`, width),
+  ];
 
   const badges = [
     counts.working ? paint('accent', `●${counts.working}`) : '',
@@ -47,12 +62,12 @@ export function renderSidebar({ host, selectedId, width, height, paint }) {
     counts.done ? paint('ok', `✓${counts.done}`) : '',
     counts.failed ? paint('error', `✕${counts.failed}`) : '',
   ].filter(Boolean);
-  if (height >= 2) rows.push(truncateToWidth(badges.length ? badges.join('  ') : paint('muted', '○ all idle'), width));
-  if (height >= 3) rows.push(paint('border', '─'.repeat(width)));
+  if (height >= 5) rows.push(truncateToWidth(badges.length ? badges.join('  ') : paint('muted', '○ all idle'), width));
+  if (height >= 6) rows.push(paint('border', '─'.repeat(width)));
 
   if (!entries.length) {
-    if (height >= 4) rows.push(truncateToWidth(paint('muted', 'No threads yet'), width));
-    if (height >= 5) rows.push(truncateToWidth(paint('muted', 'Press F2 to create'), width));
+    if (height >= 7) rows.push(truncateToWidth(paint('muted', 'No threads yet'), width));
+    if (height >= 8) rows.push(truncateToWidth(paint('muted', 'Press F2 to create'), width));
     return rows.slice(0, height);
   }
 

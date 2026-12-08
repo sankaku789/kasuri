@@ -7,7 +7,7 @@ import { connectionTargets } from './targets.mjs';
 import { runStatus } from './run-status.mjs';
 import { createTheme, markdownTheme, statusRole } from './theme.mjs';
 import { kasuriLogo } from './logo.mjs';
-import { renderSidebar, sidebarWindow } from './sidebar.mjs';
+import { SIDEBAR_HEADER_ROWS, renderSidebar, sidebarWindow } from './sidebar.mjs';
 import { sidebarThreadIndexAtY } from './mouse.mjs';
 import { cleanMessage as clean, messageComponent, renderMessage } from './pi-ui/messages.mjs';
 
@@ -371,7 +371,7 @@ const screen = {
     const bodyRows = [];
     if (showSidebar) {
       const selectedIdx = Math.max(0, host.threads.findIndex((thread) => thread.id === id));
-      lastLayout = { showSidebar: true, sideWidth, ...sidebarWindow(host.threads.length, selectedIdx, bodyHeight, 3) };
+      lastLayout = { showSidebar: true, sideWidth, headerRows: SIDEBAR_HEADER_ROWS, ...sidebarWindow(host.threads.length, selectedIdx, bodyHeight, SIDEBAR_HEADER_ROWS) };
       const side = renderSidebar({ host, selectedId: id, width: sideWidth, height: bodyHeight, paint });
       const divider = paint('border', ' │ ');
       for (let i = 0; i < bodyHeight; i++) {
