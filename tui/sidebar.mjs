@@ -1,0 +1,66 @@
+import { truncateToWidth, visibleWidth } from '@earendil-works/pi-tui';
+import { runStatus } from './run-status.mjs';
+import { statusRole } from './theme.mjs';
+import { cleanMessage as clean } from './pi-ui/messages.mjs';
+
+export function agentState(label) {
+  if (label.startsWith('Failed')) return { key: 'failed', icon: '✕', text: 'failed', role: 'error' };
+  if (label.startsWith('Waiting') || label === 'Interrupted') return { key: 'blocked', icon: '▲', text: 'blocked', role: 'waiting' };
+  if (label === 'Completed') return { key: 'done', icon: '✓', text: 'done', role: 'ok' };
+  if (/^(Running|Sending|Accepted)/.test(label)) return { key: 'working', icon: '●', text: 'working', role: 'accent' };
+  return { key: 'idle', icon: '○', text: 'idle', role: statusRole(label) };
+}
+
+export function renderSidebar({ host, selectedId, width, height, paint }) {
+  const threads = host.threads ?? [];
+  const hostName = clean(host.target?.name ?? 'local');
+  const entries = threads.map((thread) => {
+    const status = runStatus({
+      thread,
+      history: host.history?.get(thread.id),
+      sending: host.sending?.has(thread.id),
+      receipt: host.receipts?.get(thread.id),
+      waiting: host.waiting?.get(thread.id)?.length,
+    });
+    return { thread, state: agentState(status) };
+  });
+
+  const counts = { working: 0, blocked: 0, done: 0, failed: 0 };
+  for (const { state } of entries) if (state.key in counts) counts[state.key] += 1;
+
+  const titleLeft = paint('bold', paint('muted', 'AGENTS'));
+  const countRight = paint('muted', String(threads.length));
+  const gap = Math.max(1, width - visibleWidth(titleLeft) - visibleWidth(countRight));
+  const rows = [truncateToWidth(`${titleLeft}${' '.repeat(gap)}${countRight}`, width)];
+
+  const badges = [
+    counts.working ? paint('accent', `●${counts.working}`) : '',
+    counts.blocked ? paint('waiting', `▲${counts.blocked}`) : '',
+    counts.done ? paint('ok', `✓${counts.done}`) : '',
+    counts.failed ? paint('error', `✕${counts.failed}`) : '',
+  ].filter(Boolean);
+  if (height >= 2) rows.push(truncateToWidth(badges.length ? badges.join('  ') : paint('muted', '○ all idle'), width));
+  if (height >= 3) rows.push(paint('border', '─'.repeat(width)));
+
+  if (!entries.length) {
+    if (height >= 4) rows.push(truncateToWidth(paint('muted', 'No threads yet'), width));
+    if (height >= 5) rows.push(truncateToWidth(paint('muted', 'Press F2 to create'), width));
+    return rows.slice(0, height);
+  }
+
+  const maxItems = Math.max(1, Math.floor((height - rows.length) / 2));
+  const selectedIndex = Math.max(0, entries.findIndex(({ thread }) => thread.id === selectedId));
+  const start = Math.max(0, Math.min(entries.length - maxItems, selectedIndex - Math.floor(maxItems / 2)));
+  for (const { thread, state } of entries.slice(start, start + maxItems)) {
+    const selected = thread.id === selectedId;
+    const bar = selected ? paint('accent', '▎') : ' ';
+    const icon = paint(state.role, state.icon);
+    const title = clean(thread.title || thread.id);
+    rows.push(truncateToWidth(`${bar}${icon} ${selected ? paint('bold', title) : title}`, width));
+    if (rows.length < height) {
+      const meta = `${paint('muted', `${hostName} · ${clean(thread.harness)} ·`)} ${paint(state.role, state.text)}`;
+      rows.push(truncateToWidth(`  ${meta}`, width));
+    }
+  }
+  return rows.slice(0, height);
+}

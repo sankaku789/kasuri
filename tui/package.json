@@ -1,0 +1,7 @@
+{
+  "name": "kasuri-tui",
+  "private": true,
+  "type": "module",
+  "scripts": { "start": "node main.mjs", "test": "node --check main.mjs && node --test *.test.mjs" },
+  "dependencies": { "@earendil-works/pi-tui": "1.7.0" }
+}
