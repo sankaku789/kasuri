@@ -8,7 +8,7 @@ import { runStatus } from './run-status.mjs';
 import { createTheme, markdownTheme, statusRole } from './theme.mjs';
 import { kasuriLogo } from './logo.mjs';
 import { renderSidebar, sidebarWindow } from './sidebar.mjs';
-import { parseMouseEvent, sidebarThreadIndexAtRow } from './mouse.mjs';
+import { sidebarThreadIndexAtY } from './mouse.mjs';
 import { cleanMessage as clean, messageComponent, renderMessage } from './pi-ui/messages.mjs';
 
 let targets;
@@ -394,30 +394,32 @@ const screen = {
 
     return [...bodyRows, paint('border', '─'.repeat(width)), statusBar];
   },
-  handleInput(key) {
-    if (matchesKey(key, Key.ctrl('c'))) return shutdown();
-    const mouse = parseMouseEvent(key);
-    if (mouse) {
-      if (mouse.type === 'click' && lastLayout.showSidebar && mouse.col <= lastLayout.sideWidth) {
-        const idx = sidebarThreadIndexAtRow(mouse.row, lastLayout);
+  handleMouse(event) {
+    if (event.type === 'wheel' && event.wheelDelta) {
+      const up = event.wheelDelta < 0;
+      if (lastLayout.showSidebar && event.x < lastLayout.sideWidth) {
+        if (current().threads.length) changeSelection(up ? -1 : 1);
+      } else {
+        const keyId = `${hostIndex}:${selected()?.id}`;
+        offsets.set(keyId, Math.max(0, (offsets.get(keyId) ?? 0) + (up ? 3 : -3)));
+      }
+      return { handled: true, render: true };
+    }
+    if (event.button === 'left' && (event.type === 'press' || event.type === 'click')) {
+      if (lastLayout.showSidebar && event.x < lastLayout.sideWidth) {
+        const idx = sidebarThreadIndexAtY(event.y, lastLayout);
         if (idx >= 0 && idx < current().threads.length) {
           dialog = undefined;
           pickerIndex = undefined;
           changeSelection(idx - threadIndex);
-          tui.requestRender();
+          return { handled: true, render: true };
         }
-      } else if (mouse.type === 'wheel_up' || mouse.type === 'wheel_down') {
-        if (lastLayout.showSidebar && mouse.col <= lastLayout.sideWidth) {
-          if (current().threads.length) changeSelection(mouse.type === 'wheel_up' ? -1 : 1);
-        } else {
-          const keyId = `${hostIndex}:${selected()?.id}`;
-          const delta = mouse.type === 'wheel_up' ? 3 : -3;
-          offsets.set(keyId, Math.max(0, (offsets.get(keyId) ?? 0) + delta));
-        }
-        tui.requestRender();
       }
-      return;
     }
+    return undefined;
+  },
+  handleInput(key) {
+    if (matchesKey(key, Key.ctrl('c'))) return shutdown();
     if (dialog) {
       dialog.list.handleInput(key);
     } else if (composer) {
