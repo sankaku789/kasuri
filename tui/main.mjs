@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline';
+import { copySelection } from './clipboard.mjs';
 import { CombinedAutocompleteProvider, Editor, Key, SelectList, matchesKey, ProcessTerminal, TuiAltScreen, truncateToWidth, visibleWidth, wrapTextWithAnsi } from '@earendil-works/pi-tui';
 
 import { connectionTargets } from './targets.mjs';
@@ -20,7 +21,7 @@ try {
   process.exit(2);
 }
 
-const tui = new TuiAltScreen(new ProcessTerminal());
+const tui = new TuiAltScreen(new ProcessTerminal(), { copySelection });
 const paint = createTheme(process.stdout.isTTY && !Object.hasOwn(process.env, 'NO_COLOR'), { appearance: process.env.KASURI_THEME });
 const ink = (role) => (value) => paint(role, value);
 const selectTheme = { selectedPrefix: ink('accent'), selectedText: ink('accent'), description: ink('muted'), scrollInfo: ink('muted'), noMatch: ink('waiting') };
@@ -454,7 +455,10 @@ const screen = {
     return undefined;
   },
   handleInput(key) {
-    if (matchesKey(key, Key.ctrl('c'))) return shutdown();
+    if (matchesKey(key, Key.ctrl('c'))) {
+      if (tui.hasActiveSelection()) { void tui.copyActiveSelectionToClipboard(); return; }
+      return shutdown();
+    }
     if (dialog) {
       dialog.list.handleInput(key);
     } else if (composer) {
