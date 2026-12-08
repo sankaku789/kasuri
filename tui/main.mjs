@@ -177,7 +177,10 @@ function transcript(host, id, width, capacity, diffText) {
     return lines;
   }) : clean(diffText).split('\n').flatMap((line) => wrapTextWithAnsi(line, width));
   const live = host.live.get(id);
-  if (diffText === undefined && live && !toolsOnly) rows.push(paint('assistant', 'Assistant'), ...clean(live).split('\n'));
+  if (diffText === undefined && live && !toolsOnly) {
+    const liveComponent = messageComponent({ kind: 'assistant_message', payload: { text: live } }, paint, markdown, false);
+    if (liveComponent) rows.push(...renderMessage(liveComponent, width));
+  }
   const offset = Math.min(offsets.get(key) ?? 0, Math.max(0, rows.length - capacity));
   if (offsets.has(key)) offsets.set(key, offset);
   const end = rows.length - offset;
@@ -309,17 +312,20 @@ const screen = {
     ];
 
     const alerts = [];
-    if (host.diagnostic) alerts.push(paint('error', clean(`${host.target.name}: ${host.diagnostic}`)));
+    const pushAlert = (role, text, maxLines = 3) => {
+      for (const line of clean(text).split('\n').slice(0, maxLines)) alerts.push(paint(role, line));
+    };
+    if (host.diagnostic) pushAlert('error', `${host.target.name}: ${host.diagnostic}`, 2);
     const e = host.waiting.get(id)?.[0];
     if (e?.isSafetyCritical && e.target_thread_id) {
-      alerts.push(paint('waiting', clean(`Approve delivery to ${e.target_title} (${e.target_harness}, ${e.target_permission}) — F4 to review or respond`)));
-      alerts.push(paint('waiting', clean(`Target: ${e.target_cwd} · ${e.target_thread_id}`)));
-      alerts.push(...clean(e.message).split('\n').slice(0, 3).map((line) => paint('waiting', `Message: ${line}`)));
+      pushAlert('waiting', `Approve delivery to ${e.target_title} (${e.target_harness}, ${e.target_permission}) — F4 to review or respond`, 1);
+      pushAlert('waiting', `Target: ${e.target_cwd} · ${e.target_thread_id}`, 1);
+      for (const line of clean(e.message).split('\n').slice(0, 3)) alerts.push(paint('waiting', `Message: ${line}`));
     } else if (e) {
-      alerts.push(paint('waiting', clean(`Action: ${e.title ?? e.action ?? e.method} ${e.message ?? ''} ${JSON.stringify(e.options ?? e.resources ?? e.fields ?? '')} — F4 to respond`)));
+      pushAlert('waiting', `Action: ${e.title ?? e.action ?? e.method} ${e.message ?? ''} ${JSON.stringify(e.options ?? e.resources ?? e.fields ?? '')} — F4 to respond`, 2);
     }
-    if (composer) alerts.push(paint('accent', clean(`${composer.title} · ${composer.busy ? 'Submitting…' : 'Enter submit · Esc back'}`)));
-    if (message) alerts.push(paint('muted', clean(message)));
+    if (composer) pushAlert('accent', `${composer.title} · ${composer.busy ? 'Submitting…' : 'Enter submit · Esc back'}`, 1);
+    if (message) pushAlert('muted', message, 2);
 
     const editorRows = input.render(mainWidth);
     const capacity = Math.max(1, bodyHeight - mainHeader.length - alerts.length - editorRows.length);
