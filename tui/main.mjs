@@ -9,6 +9,7 @@ import { createTheme, markdownTheme, statusRole } from './theme.mjs';
 import { kasuriLogo } from './logo.mjs';
 import { SIDEBAR_HEADER_ROWS, renderSidebar, sidebarWindow } from './sidebar.mjs';
 import { sidebarThreadIndexAtY } from './mouse.mjs';
+import { renderModalOverlay } from './modal.mjs';
 import { cleanMessage as clean, messageComponent, renderMessage } from './pi-ui/messages.mjs';
 
 let targets;
@@ -333,16 +334,7 @@ const screen = {
     const capacity = Math.max(1, bodyHeight - mainHeader.length - alerts.length - editorRows.length);
 
     let content = [];
-    if (dialog) {
-      content = [paint('bold', clean(dialog.title)), ...dialog.list.render(mainWidth)];
-    } else if (pickerIndex !== undefined) {
-      const start = Math.max(0, pickerIndex - Math.floor((capacity - 1) / 2));
-      content = [
-        paint('muted', 'Threads · ↑/↓ select · Enter open · Esc close'),
-        ...host.threads.slice(start, start + Math.max(1, capacity - 1)).map((thread, index) =>
-          clean(`${start + index === pickerIndex ? '›' : ' '} ${thread.title} · ${thread.harness} · ${thread.state}`)),
-      ];
-    } else if (pinned && mainWidth >= 64) {
+    if (pinned && mainWidth >= 64) {
       const left = Math.floor((mainWidth - 3) / 2), right = mainWidth - 3 - left;
       const primary = [truncateToWidth(clean(t?.title ?? 'No thread'), left), ...transcript(host, id, left, capacity - 1, diff)];
       const secondary = [truncateToWidth(clean(`${pinned.host.target.name}: ${pinned.title}`), right), ...transcript(pinned.host, pinned.id, right, capacity - 1)];
@@ -395,7 +387,32 @@ const screen = {
       width,
     );
 
-    return [...bodyRows, paint('border', '─'.repeat(width)), statusBar];
+    let frame = [...bodyRows, paint('border', '─'.repeat(width)), statusBar];
+    if (dialog) {
+      const modalWidth = Math.max(24, Math.min(56, width - 10));
+      frame = renderModalOverlay(frame, {
+        title: clean(dialog.title),
+        lines: dialog.list.render(modalWidth),
+        width,
+        paint,
+      });
+    } else if (pickerIndex !== undefined) {
+      const maxVisible = Math.max(3, Math.min(10, bodyHeight - 6));
+      const start = Math.max(0, pickerIndex - Math.floor(maxVisible / 2));
+      const lines = host.threads.slice(start, start + maxVisible).map((thread, index) => {
+        const active = start + index === pickerIndex;
+        const label = clean(`${active ? '›' : ' '} ${thread.title} · ${thread.harness} · ${thread.state}`);
+        return active ? paint('accent', paint('bold', label)) : label;
+      });
+      frame = renderModalOverlay(frame, {
+        title: 'Threads',
+        lines,
+        footer: '↑/↓ select · Enter open · Esc close',
+        width,
+        paint,
+      });
+    }
+    return frame;
   },
   handleMouse(event) {
     if (event.type === 'wheel' && event.wheelDelta) {
