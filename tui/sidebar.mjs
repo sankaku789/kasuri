@@ -11,6 +11,14 @@ export function agentState(label) {
   return { key: 'idle', icon: '○', text: 'idle', role: statusRole(label) };
 }
 
+export function sidebarWindow(total, selectedIndex, height, headerRows = 3) {
+  if (!total || height <= headerRows) return { start: 0, count: 0 };
+  const maxItems = Math.max(1, Math.floor((height - headerRows) / 2));
+  const clamped = Math.max(0, Math.min(total - 1, selectedIndex));
+  const start = Math.max(0, Math.min(total - maxItems, clamped - Math.floor(maxItems / 2)));
+  return { start, count: Math.min(total - start, maxItems) };
+}
+
 export function renderSidebar({ host, selectedId, width, height, paint }) {
   const threads = host.threads ?? [];
   const hostName = clean(host.target?.name ?? 'local');
@@ -48,10 +56,9 @@ export function renderSidebar({ host, selectedId, width, height, paint }) {
     return rows.slice(0, height);
   }
 
-  const maxItems = Math.max(1, Math.floor((height - rows.length) / 2));
   const selectedIndex = Math.max(0, entries.findIndex(({ thread }) => thread.id === selectedId));
-  const start = Math.max(0, Math.min(entries.length - maxItems, selectedIndex - Math.floor(maxItems / 2)));
-  for (const { thread, state } of entries.slice(start, start + maxItems)) {
+  const { start, count } = sidebarWindow(entries.length, selectedIndex, height, rows.length);
+  for (const { thread, state } of entries.slice(start, start + count)) {
     const selected = thread.id === selectedId;
     const bar = selected ? paint('accent', '▎') : ' ';
     const icon = paint(state.role, state.icon);

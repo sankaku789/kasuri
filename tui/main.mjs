@@ -7,7 +7,8 @@ import { connectionTargets } from './targets.mjs';
 import { runStatus } from './run-status.mjs';
 import { createTheme, markdownTheme, statusRole } from './theme.mjs';
 import { kasuriLogo } from './logo.mjs';
-import { renderSidebar } from './sidebar.mjs';
+import { renderSidebar, sidebarWindow } from './sidebar.mjs';
+import { parseMouseEvent, sidebarThreadIndexAtRow } from './mouse.mjs';
 import { cleanMessage as clean, messageComponent, renderMessage } from './pi-ui/messages.mjs';
 
 let targets;
@@ -34,6 +35,7 @@ input.setAutocompleteProvider(new CombinedAutocompleteProvider([
   ['yes', 'Approve'], ['no', 'Decline'], ['answer', 'Respond to an input request'],
 ].map(([name, description]) => ({ name, description })), process.cwd()));
 let hostIndex = 0, threadIndex = 0, message = '', diff, pinned, pickerIndex, dialog, composer, reviewedDelivery, toolsOnly = false, sidebarOpen = true, exiting = false;
+let lastLayout = { showSidebar: false, sideWidth: 0, start: 0, count: 0 };
 const logo = kasuriLogo();
 const offsets = new Map();
 const componentCache = new Map();
@@ -368,6 +370,8 @@ const screen = {
 
     const bodyRows = [];
     if (showSidebar) {
+      const selectedIdx = Math.max(0, host.threads.findIndex((thread) => thread.id === id));
+      lastLayout = { showSidebar: true, sideWidth, ...sidebarWindow(host.threads.length, selectedIdx, bodyHeight, 3) };
       const side = renderSidebar({ host, selectedId: id, width: sideWidth, height: bodyHeight, paint });
       const divider = paint('border', ' │ ');
       for (let i = 0; i < bodyHeight; i++) {
@@ -375,6 +379,7 @@ const screen = {
         bodyRows.push(left + ' '.repeat(Math.max(0, sideWidth - visibleWidth(left))) + divider + rightPane[i]);
       }
     } else {
+      lastLayout = { showSidebar: false, sideWidth: 0, start: 0, count: 0 };
       bodyRows.push(...rightPane);
     }
 
@@ -391,6 +396,28 @@ const screen = {
   },
   handleInput(key) {
     if (matchesKey(key, Key.ctrl('c'))) return shutdown();
+    const mouse = parseMouseEvent(key);
+    if (mouse) {
+      if (mouse.type === 'click' && lastLayout.showSidebar && mouse.col <= lastLayout.sideWidth) {
+        const idx = sidebarThreadIndexAtRow(mouse.row, lastLayout);
+        if (idx >= 0 && idx < current().threads.length) {
+          dialog = undefined;
+          pickerIndex = undefined;
+          changeSelection(idx - threadIndex);
+          tui.requestRender();
+        }
+      } else if (mouse.type === 'wheel_up' || mouse.type === 'wheel_down') {
+        if (lastLayout.showSidebar && mouse.col <= lastLayout.sideWidth) {
+          if (current().threads.length) changeSelection(mouse.type === 'wheel_up' ? -1 : 1);
+        } else {
+          const keyId = `${hostIndex}:${selected()?.id}`;
+          const delta = mouse.type === 'wheel_up' ? 3 : -3;
+          offsets.set(keyId, Math.max(0, (offsets.get(keyId) ?? 0) + delta));
+        }
+        tui.requestRender();
+      }
+      return;
+    }
     if (dialog) {
       dialog.list.handleInput(key);
     } else if (composer) {
