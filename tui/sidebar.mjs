@@ -12,9 +12,10 @@ export function agentState(label) {
 }
 
 export const SIDEBAR_LOGO = [
-  '█ ▄▀ ▄▀█ █▀▀ █ █ █▀█ █',
-  '█▀▄  █▀█ ▀▀█ █ █ █▀▄ █',
-  '▀  ▀ ▀ ▀ ▀▀▀ ▀▀▀ ▀ ▀ ▀',
+  '█╗█╗ ▄█▄╗ ███╗ █╗█╗ ██╗  █╗',
+  '██╔╝ █═█║ ╚═█╗ █║█║ █═█╗ █║',
+  '█╔█╗ █║█║ ███║ ███║ █╔█╗ █║',
+  '╚╝╚╝ ╚╝╚╝ ╚══╝ ╚══╝ ╚╝╚╝ ╚╝',
 ];
 
 export const SIDEBAR_HEADER_ROWS = 8;
@@ -44,23 +45,12 @@ export function renderSidebar({ host, selectedId, width, height, paint }) {
   const counts = { working: 0, blocked: 0, done: 0, failed: 0 };
   for (const { state } of entries) if (state.key in counts) counts[state.key] += 1;
 
-  const inner = Math.max(22, width - 2);
-  const logoBox = [
-    paint('border', `╭${'─'.repeat(inner)}╮`),
-    ...SIDEBAR_LOGO.map((line) => {
-      const text = truncateToWidth(line, inner);
-      const padLeft = Math.max(0, Math.floor((inner - visibleWidth(text)) / 2));
-      const padRight = Math.max(0, inner - padLeft - visibleWidth(text));
-      return truncateToWidth(`${paint('border', '│')}${' '.repeat(padLeft)}${paint('accent', text)}${' '.repeat(padRight)}${paint('border', '│')}`, width);
-    }),
-    paint('border', `╰${'─'.repeat(inner)}╯`),
-  ];
-
   const titleLeft = paint('bold', paint('muted', 'AGENTS'));
   const countRight = paint('muted', String(threads.length));
   const gap = Math.max(1, width - visibleWidth(titleLeft) - visibleWidth(countRight));
   const rows = [
-    ...logoBox,
+    ...SIDEBAR_LOGO.map((line) => truncateToWidth(paint('accent', line), width)),
+    paint('border', '─'.repeat(width)),
     truncateToWidth(`${titleLeft}${' '.repeat(gap)}${countRight}`, width),
   ];
 
