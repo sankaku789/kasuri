@@ -11,14 +11,7 @@ export function agentState(label) {
   return { key: 'idle', icon: '○', text: 'idle', role: statusRole(label) };
 }
 
-export const SIDEBAR_LOGO = [
-  '█╗█╗ ▄█▄╗ ███╗ █╗█╗ ██╗  █╗',
-  '██╔╝ █═█║ ╚═█╗ █║█║ █═█╗ █║',
-  '█╔█╗ █║█║ ███║ ███║ █╔█╗ █║',
-  '╚╝╚╝ ╚╝╚╝ ╚══╝ ╚══╝ ╚╝╚╝ ╚╝',
-];
-
-export const SIDEBAR_HEADER_ROWS = 8;
+export const SIDEBAR_HEADER_ROWS = 3;
 
 export function sidebarWindow(total, selectedIndex, height, headerRows = SIDEBAR_HEADER_ROWS) {
   if (!total || height <= headerRows) return { start: 0, count: 0 };
@@ -48,11 +41,7 @@ export function renderSidebar({ host, selectedId, width, height, paint }) {
   const titleLeft = paint('bold', paint('muted', 'AGENTS'));
   const countRight = paint('muted', String(threads.length));
   const gap = Math.max(1, width - visibleWidth(titleLeft) - visibleWidth(countRight));
-  const rows = [
-    ...SIDEBAR_LOGO.map((line) => truncateToWidth(paint('accent', line), width)),
-    paint('border', '─'.repeat(width)),
-    truncateToWidth(`${titleLeft}${' '.repeat(gap)}${countRight}`, width),
-  ];
+  const rows = [truncateToWidth(`${titleLeft}${' '.repeat(gap)}${countRight}`, width)];
 
   const badges = [
     counts.working ? paint('accent', `●${counts.working}`) : '',
@@ -60,12 +49,12 @@ export function renderSidebar({ host, selectedId, width, height, paint }) {
     counts.done ? paint('ok', `✓${counts.done}`) : '',
     counts.failed ? paint('error', `✕${counts.failed}`) : '',
   ].filter(Boolean);
-  if (height >= 7) rows.push(truncateToWidth(badges.length ? badges.join('  ') : paint('muted', '○ all idle'), width));
-  if (height >= 8) rows.push(paint('border', '─'.repeat(width)));
+  if (height >= 2) rows.push(truncateToWidth(badges.length ? badges.join('  ') : paint('muted', '○ all idle'), width));
+  if (height >= 3) rows.push(paint('border', '─'.repeat(width)));
 
   if (!entries.length) {
-    if (height >= 9) rows.push(truncateToWidth(paint('muted', 'No threads yet'), width));
-    if (height >= 10) rows.push(truncateToWidth(paint('muted', 'Press F2 to create'), width));
+    if (height >= 4) rows.push(truncateToWidth(paint('muted', 'No threads yet'), width));
+    if (height >= 5) rows.push(truncateToWidth(paint('muted', 'Press F2 to create'), width));
     return rows.slice(0, height);
   }
 

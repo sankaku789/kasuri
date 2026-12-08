@@ -350,8 +350,13 @@ const screen = {
         const line = primary[i] ?? '';
         content.push(line + ' '.repeat(Math.max(0, left - visibleWidth(line))) + paint('border', ' │ ') + (secondary[i] ?? ''));
       }
-    } else if (!t) {
-      content = [paint('muted', 'No thread selected. Press F2 to choose a harness and project.')];
+    } else if (!t || (diff === undefined && !(host.history.get(id)?.length) && !host.live.get(id))) {
+      const hint = !t
+        ? 'No thread selected. Press F2 to choose a harness and project.'
+        : 'New thread ready. Type a prompt below, or run ! <command>.';
+      content = mainWidth >= 44 && capacity >= 8
+        ? ['', ...logo.map((line) => paint('accent', line)), '', paint('muted', hint)]
+        : [paint('muted', hint)];
     } else {
       content = transcript(host, id, mainWidth, capacity, diff);
     }
