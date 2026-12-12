@@ -73,22 +73,71 @@ func TestMCPDelegationGuards(t *testing.T) {
 		t.Fatal("child result not marked delivered")
 	}
 	d.adapters["opencode"] = &harness.ACPAdapter{Name: "opencode", Command: "/nonexistent-opencode"}
-	over := harness.Object{"harness": "opencode", "permission_mode": "default", "prompt": "test", "handoff": harness.Object{"goal": "g", "summary": "s"}}
-	if _, err = call("test-token", "delegate_task", over); err == nil {
-		t.Fatal("cross-harness delegation raised the permission ceiling")
+	d.adapters["custom"] = &harness.ACPAdapter{Name: "custom", Command: "/nonexistent"}
+	for _, tc := range []struct{ parent, target, requested string }{
+		{"read_only", "opencode", "default"},
+		{"no_tools", "pi", "read_only"},
+		{"no_tools", "opencode", "default"},
+		{"default", "custom", "read_only"},
+		{"default", "pi", "unknown"},
+	} {
+		d.actors[root.ID].thread.Permission = tc.parent
+		over := harness.Object{"harness": tc.target, "permission_mode": tc.requested, "prompt": "test", "handoff": harness.Object{"goal": "g", "summary": "s"}}
+		if _, err = call("test-token", "delegate_task", over); err == nil {
+			t.Fatalf("allowed invalid delegation %+v", tc)
+		}
 	}
+	d.actors[root.ID].thread.Permission = "default"
+	d.actors[root.ID].thread.Model = "pi-model"
+	d.actors[root.ID].thread.Reasoning = "high"
 	cross, err := call("test-token", "delegate_task", harness.Object{"harness": "opencode", "prompt": "test", "handoff": harness.Object{"goal": "g", "summary": "s"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	d.workers.Wait()
 	crossChild, err := d.thread(cross.(harness.Object)["child_thread_id"].(string))
-	if err != nil || crossChild.Harness != "opencode" || crossChild.Permission != "no_tools" || crossChild.Cwd != dir {
+	if err != nil || crossChild.Harness != "opencode" || crossChild.Permission != "default" || crossChild.Model != "" || crossChild.Reasoning != "" || crossChild.Cwd != dir {
 		t.Fatalf("cross-harness child: %+v %v", crossChild, err)
 	}
 	d.actors[root.ID].token = ""
 	if _, err = call("test-token", "list_threads", harness.Object{}); err == nil {
 		t.Fatal("revoked token accepted")
+	}
+}
+
+func TestMCPListModels(t *testing.T) {
+	dir := t.TempDir()
+	script := filepath.Join(dir, "pi")
+	if err := os.WriteFile(script, []byte(`#!/bin/sh
+test "$1" = "--list-models" && test -f ./workspace || exit 1
+echo 'provider model context max-out thinking images'
+echo 'openai-codex gpt-6-luna 272K 128K yes yes'
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "workspace"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	d := newDaemon(t.Context(), nil)
+	d.adapters["pi"] = harness.PiAdapter{Command: script}
+	d.actors["parent"] = &SessionActor{thread: store.Thread{ID: "parent", Harness: "opencode", Cwd: dir}, token: "secret", run: "active", mcpNative: "native"}
+	call := func(target, id string) (any, error) {
+		data, _ := json.Marshal(harness.Object{"name": "list_models", "session_id": id, "token": "secret", "arguments": harness.Object{"harness": target}})
+		return d.mcp(data)
+	}
+	if _, err := call("pi", "foreign"); err == nil {
+		t.Fatal("allowed foreign session")
+	}
+	if _, err := call("unknown", "native"); err == nil {
+		t.Fatal("allowed unknown harness")
+	}
+	out, err := call("pi", "native")
+	if err != nil {
+		t.Fatal(err)
+	}
+	models := out.(harness.Object)["models"].([]harness.ModelChoice)
+	if len(models) != 1 || models[0].ID != "openai-codex/gpt-6-luna" || !models[0].SupportsReasoning {
+		t.Fatalf("wrong catalog: %+v", out)
 	}
 }
 

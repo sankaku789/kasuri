@@ -137,7 +137,7 @@ func (s *acpSession) permission(f acpFrame, active bool) error {
 			p.reject = StringAt(o, "optionId")
 		}
 	}
-	if !active || s.noTools || p.allow == "" {
+	if !active || s.restricted || p.allow == "" {
 		return s.answer(p, false, true)
 	}
 	key := uuid.NewString()

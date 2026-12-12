@@ -1,4 +1,4 @@
-"""Run real OpenCode 2 turns against a non-billing loopback fixture.
+"""Run real OpenCode 2 and Pi delegation against a non-billing loopback fixture.
 
 Usage: python3 tests/smoke_opencode_loopback.py ./kasuri
 """
@@ -31,6 +31,8 @@ def run(binary):
     first_tool = []
     outcomes = {}
     denied = []
+    reads = []
+    pi_tools = []
 
     class Model(http.server.BaseHTTPRequestHandler):
         def log_message(self, *_args):
@@ -42,7 +44,24 @@ def run(binary):
             second = any("FOREIGN_FIXTURE" in json.dumps(m) for m in messages if m.get("role") == "user")
             names = [tool["function"]["name"] for tool in request.get("tools", []) if "function" in tool]
             results = [m["content"] for m in messages if m.get("role") == "tool"]
-            if any("DENY_FIXTURE" in str(m) for m in messages):
+            if request.get("model") == "pi-coder":
+                pi_tools.append(set(names))
+                if results:
+                    reads.extend(results)
+                    delta = {"role": "assistant", "content": "Pi read complete"}
+                    finish = "stop"
+                else:
+                    delta = {"role": "assistant", "tool_calls": [{"index": 0, "id": "call_pi_read", "type": "function", "function": {"name": "read", "arguments": json.dumps({"path": "sample.txt"})}}]}
+                    finish = "tool_calls"
+            elif any("READ_ONLY_FIXTURE" in str(m) for m in messages):
+                if results:
+                    reads.extend(results)
+                    delta = {"role": "assistant", "content": "OpenCode read complete"}
+                    finish = "stop"
+                else:
+                    delta = {"role": "assistant", "tool_calls": [{"index": 0, "id": "call_read", "type": "function", "function": {"name": "read", "arguments": json.dumps({"path": str(root / "sample.txt")})}}]}
+                    finish = "tool_calls"
+            elif any("DENY_FIXTURE" in str(m) for m in messages):
                 if results:
                     denied.extend(results)
                     delta = {"role": "assistant", "content": "denial verified"}
@@ -65,6 +84,16 @@ def run(binary):
                 if not second:
                     first_tool.extend(catalog)
                 code = f'return await tools["{first_tool[0]}"].list_harnesses()'
+                if not second:
+                    code = f'const k = tools["{first_tool[0]}"];' + """
+                        const catalog = await k.list_models({harness: "pi"});
+                        const child = await k.delegate_task({
+                            harness: "pi", model: catalog.models[0].id, reasoning: "medium",
+                            permission_mode: "read_only", prompt: "Read sample.txt",
+                            handoff: {goal: "Inspect", summary: "Read the fixture"}
+                        });
+                        return {catalog, child, harnesses: await k.list_harnesses()};
+                    """
                 delta = {"role": "assistant", "tool_calls": [{"index": 0, "id": "call_fixture", "type": "function", "function": {"name": "execute", "arguments": json.dumps({"code": code})}}]}
                 finish = "tool_calls"
             self.send_response(200)
@@ -99,6 +128,14 @@ def run(binary):
         env = {"PATH": os.environ["PATH"], "HOME": tmp, "KASURI_HOME": str(state)}
         for name in ("CONFIG", "STATE", "DATA", "CACHE"):
             env[f"XDG_{name}_HOME"] = str(root / name.lower())
+        agent = root / "pi"
+        agent.mkdir(mode=0o700)
+        env["PI_CODING_AGENT_DIR"] = str(agent)
+        (agent / "models.json").write_text(json.dumps({"providers": {"fixture-pi": {
+            "baseUrl": f"http://127.0.0.1:{port}/v1", "api": "openai-completions", "apiKey": "fixture",
+            "models": [{"id": "pi-coder", "name": "Fixture", "reasoning": True, "contextWindow": 32768, "maxTokens": 8192}],
+        }}}))
+        (root / "sample.txt").write_text("READ_FIXTURE_SUCCESS")
         worker = threading.Thread(target=model.serve_forever, daemon=True)
         worker.start()
         with subprocess.Popen([binary, "daemon"], env=env) as daemon:
@@ -129,6 +166,13 @@ def run(binary):
                 first = start("OWN_FIXTURE")
                 assert ready.wait(20), "own MCP call did not reach the mock model"
                 assert "native_resume" in outcomes[False], outcomes[False]
+                assert "fixture-pi/pi-coder" in outcomes[False] and "child_thread_id" in outcomes[False], outcomes[False]
+                child = next(t for t in rpc("thread.list") if t["harness"] == "pi")
+                assert child["permission_mode"] == "read_only" and child["reasoning"] == "medium", child
+                await_value(lambda: completed(child["id"]))
+                assert pi_tools and all(names == {"read", "grep", "find", "ls"} for names in pi_tools), pi_tools
+                assert "READ_FIXTURE_SUCCESS" in str(reads), reads
+                reads.clear()
                 second = start("FOREIGN_FIXTURE")
                 await_value(lambda: completed(second))
                 assert "Unknown tool" in outcomes[True] and first_tool[0] in outcomes[True], outcomes[True]
@@ -140,7 +184,14 @@ def run(binary):
                 restricted = start("DENY_FIXTURE", "no_tools")
                 await_value(lambda: completed(restricted))
                 assert "permission.rejected" in str(denied) and "PRIVATE_MARKER" not in str(denied), denied
-                print("PASS: ACP turn, MCP isolation and no_tools denial")
+                inspect = start("READ_ONLY_FIXTURE", "read_only")
+                await_value(lambda: completed(inspect))
+                assert "READ_FIXTURE_SUCCESS" in str(reads), reads
+                denied.clear()
+                check = start("DENY_FIXTURE", "read_only")
+                await_value(lambda: completed(check))
+                assert "permission.rejected" in str(denied) and "PRIVATE_MARKER" not in str(denied), denied
+                print("PASS: ACP, MCP isolation, Pi model discovery and delegation, read_only and no_tools")
             finally:
                 release.set()
                 daemon.terminate()

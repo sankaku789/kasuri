@@ -62,8 +62,9 @@ func schema(properties harness.Object, required ...string) harness.Object {
 var str = harness.Object{"type": "string", "minLength": 1}
 var mcpTools = []mcpTool{
 	{"list_harnesses", "List available harnesses and capabilities.", schema(harness.Object{})},
+	{"list_models", "List configured model IDs for a target harness in the current workspace. Use the exact id including provider prefix for delegate_task. Reasoning support is reported when available.", schema(harness.Object{"harness": str}, "harness")},
 	{"list_threads", "List threads on this daemon.", schema(harness.Object{"include_archived": harness.Object{"type": "boolean"}})},
-	{"delegate_task", "Start a subordinate session in the same directory. Cross-harness delegation runs with no tools.", schema(harness.Object{"harness": str, "prompt": str, "cwd": str, "model": str, "reasoning": str, "permission_mode": harness.Object{"enum": []string{"default", "no_tools"}}, "handoff": schema(harness.Object{"goal": str, "summary": str, "workspace_refs": harness.Object{"type": "array", "items": str}}, "goal", "summary")}, "prompt", "handoff")},
+	{"delegate_task", "Start a subordinate session in the same directory. Inherits parent permissions across harnesses. Use read_only for inspection or no_tools for text only; never request broader permissions. Cross-harness model and reasoning are not inherited. Use list_models for exact model IDs.", schema(harness.Object{"harness": str, "prompt": str, "cwd": str, "model": str, "reasoning": harness.Object{"enum": reasoningLevels}, "permission_mode": harness.Object{"enum": []string{"default", "read_only", "no_tools"}}, "handoff": schema(harness.Object{"goal": str, "summary": str, "workspace_refs": harness.Object{"type": "array", "items": str}}, "goal", "summary")}, "prompt", "handoff")},
 	{"send_message", "Send a bounded prompt to another thread. A different permission context needs user approval.", schema(harness.Object{"target_thread_id": str, "message": str}, "target_thread_id", "message")},
 	{"wait_threads", "Wait for any or all listed threads, with cycle detection.", schema(harness.Object{"target_thread_ids": harness.Object{"type": "array", "items": str, "minItems": 1, "maxItems": maxActive}, "mode": harness.Object{"enum": []string{"all", "any"}}, "timeout_sec": harness.Object{"type": "integer", "minimum": 1, "maximum": 120}}, "target_thread_ids", "mode")},
 	{"get_thread_result", "Read a thread outcome and archive completed direct children.", schema(harness.Object{"target_thread_id": str, "include_tail_items": harness.Object{"type": "boolean"}}, "target_thread_id")},
@@ -123,6 +124,25 @@ func (d *Daemon) mcp(p json.RawMessage) (any, error) {
 			list = append(list, adapter.Capabilities())
 		}
 		return list, nil
+	case "list_models":
+		target := in.Args.Harness
+		adapter := d.adapters[target]
+		if adapter == nil {
+			return nil, errors.New("unknown target harness")
+		}
+		run := a.run
+		d.mu.Unlock()
+		ctx, cancel := context.WithTimeout(d.ctx, 25*time.Second)
+		choices, err := d.modelChoices(ctx, target, caller.Cwd)
+		cancel()
+		d.mu.Lock()
+		if d.actors[caller.ID] != a || a.run != run || a.token != in.Token || a.closing || a.stopped {
+			return nil, errors.New("model discovery caller no longer active")
+		}
+		if err != nil {
+			return nil, err
+		}
+		return harness.Object{"harness": target, "models": choices, "permission_modes": adapter.Capabilities()["permission_modes"]}, nil
 	case "list_threads":
 		rows, err := d.db.Query(`SELECT `+store.Columns+` FROM threads WHERE archived=0 OR ? ORDER BY last_seq DESC,id`, in.Args.IncludeArchived)
 		if err != nil {
@@ -148,9 +168,8 @@ func (d *Daemon) mcp(p json.RawMessage) (any, error) {
 		}
 		model, reasoning, permission := caller.Model, caller.Reasoning, caller.Permission
 		if target != caller.Harness {
-			// The native defaults of dissimilar harnesses are not comparable.
-			// Cross-harness sessions cannot inherit tools or global MCP capabilities.
-			model, reasoning, permission = "", "", "no_tools"
+			// Model IDs and reasoning levels are provider-specific, permissions are not.
+			model, reasoning = "", ""
 		}
 		if in.Args.Cwd != "" {
 			requested := in.Args.Cwd
@@ -161,7 +180,7 @@ func (d *Daemon) mcp(p json.RawMessage) (any, error) {
 				return nil, errors.New("delegation must remain in the caller's working directory")
 			}
 		}
-		if in.Args.Permission != nil && permission == "no_tools" && *in.Args.Permission != "no_tools" {
+		if permissionRank(permission) < 0 || (in.Args.Permission != nil && permissionRank(*in.Args.Permission) > permissionRank(permission)) {
 			return nil, errors.New("requested delegation exceeds the permission ceiling")
 		}
 		settings := store.Thread{Harness: target, Model: model, Reasoning: reasoning, Permission: permission}
@@ -185,6 +204,7 @@ func (d *Daemon) mcp(p json.RawMessage) (any, error) {
 			return nil, err
 		}
 		result["child_thread_id"] = id
+		result["permission_mode"] = settings.Permission
 		return result, nil
 	case "send_message":
 		t, err := d.thread(in.Args.Target)

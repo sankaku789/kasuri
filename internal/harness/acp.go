@@ -33,7 +33,7 @@ func OpenCodeProfile(ledger ProcessLedger) *ACPAdapter {
 func (a *ACPAdapter) Capabilities() Object {
 	modes := []string{"default"}
 	if a.Name == "opencode" {
-		modes = append(modes, "no_tools")
+		modes = append(modes, "read_only", "no_tools")
 	}
 	return Object{"name": a.Name, "protocol": "acp", "native_resume": true, "permission_requests": true, "mcp_injection": a.MCP, "model_selection": true, "reasoning_selection": true, "permission_modes": modes}
 }
@@ -48,7 +48,7 @@ type acpSession struct {
 	writeMu       sync.Mutex
 	native        string
 	options       Object
-	noTools       bool
+	restricted    bool
 	mu            sync.Mutex
 	run, promptID string
 	startupID     string
@@ -79,12 +79,24 @@ func (a *ACPAdapter) OpenSession(parent context.Context, t store.Thread) (Sessio
 	cmd := exec.Command(a.Command, a.Args...)
 	cmd.Dir = t.Cwd
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if t.Permission == "no_tools" {
+	restricted := t.Permission == "no_tools" || t.Permission == "read_only"
+	if restricted {
 		if a.Name != "opencode" || t.Token != "" {
 			cancel()
-			return nil, errors.New("ACP profile cannot run with these no_tools settings")
+			return nil, errors.New("ACP profile cannot enforce restricted permissions")
 		}
-		cmd.Env = append(os.Environ(), `OPENCODE_CONFIG_CONTENT={"permissions":[{"action":"*","resource":"*","effect":"deny"}]}`)
+		rules := []Object{{"action": "*", "resource": "*", "effect": "deny"}}
+		if t.Permission == "read_only" {
+			for _, action := range []string{"read", "grep", "glob"} {
+				rules = append(rules, Object{"action": action, "resource": "*", "effect": "allow"})
+			}
+		}
+		config, err := json.Marshal(Object{"permissions": rules})
+		if err != nil {
+			cancel()
+			return nil, err
+		}
+		cmd.Env = append(os.Environ(), "OPENCODE_CONFIG_CONTENT="+string(config))
 	}
 	in, err := cmd.StdinPipe()
 	if err != nil {
@@ -110,7 +122,7 @@ func (a *ACPAdapter) OpenSession(parent context.Context, t store.Thread) (Sessio
 		cmd.Wait()
 		return nil, err
 	}
-	s := &acpSession{ctx: ctx, cancel: cancel, input: in, done: make(chan struct{}), events: make(chan Event, 32), replies: make(chan acpFrame, 1), permissions: map[string]acpPermission{}, tools: map[string]Object{}, noTools: t.Permission == "no_tools"}
+	s := &acpSession{ctx: ctx, cancel: cancel, input: in, done: make(chan struct{}), events: make(chan Event, 32), replies: make(chan acpFrame, 1), permissions: map[string]acpPermission{}, tools: map[string]Object{}, restricted: restricted}
 	go func() {
 		defer close(s.done)
 		defer forget()

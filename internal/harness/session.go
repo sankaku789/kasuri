@@ -47,7 +47,7 @@ type PiAdapter struct {
 }
 
 func (p PiAdapter) Capabilities() Object {
-	return Object{"name": "pi", "native_resume": true, "extension_ui": true, "mcp_injection": true, "model_selection": true, "reasoning_selection": true, "permission_modes": []string{"default", "no_tools"}}
+	return Object{"name": "pi", "native_resume": true, "extension_ui": true, "mcp_injection": true, "model_selection": true, "reasoning_selection": true, "permission_modes": []string{"default", "read_only", "no_tools"}}
 }
 
 type PiSession struct {
@@ -82,6 +82,13 @@ func (a PiAdapter) OpenSession(parent context.Context, t store.Thread) (SessionH
 	}
 	if t.Reasoning != "" {
 		args = append(args, "--thinking", t.Reasoning)
+	}
+	if t.Permission != "default" && t.Token != "" {
+		cancel()
+		return nil, errors.New("restricted Pi sessions cannot receive MCP credentials")
+	}
+	if t.Permission == "read_only" {
+		args = append(args, "--tools", "read,grep,find,ls", "--no-mcp", "--no-extensions")
 	}
 	if t.Permission == "no_tools" {
 		args = append(args, "--no-tools", "--no-mcp", "--no-extensions")

@@ -13,15 +13,9 @@ func (d *Daemon) models(id string) (harness.Object, error) {
 	if err != nil {
 		return nil, err
 	}
-	provider, ok := d.adapters[t.Harness].(interface {
-		Models(context.Context, string) ([]harness.ModelChoice, error)
-	})
-	if !ok {
-		return nil, errors.New("model discovery unavailable")
-	}
 	ctx, cancel := context.WithTimeout(d.ctx, 25*time.Second)
 	defer cancel()
-	choices, err := provider.Models(ctx, t.Cwd)
+	choices, err := d.modelChoices(ctx, t.Harness, t.Cwd)
 	if err != nil {
 		return nil, err
 	}
@@ -40,4 +34,15 @@ func (d *Daemon) models(id string) (harness.Object, error) {
 		}
 	}
 	return result, nil
+}
+
+// Discovery may start a process. Never hold the daemon lock while waiting for it.
+func (d *Daemon) modelChoices(ctx context.Context, name, cwd string) ([]harness.ModelChoice, error) {
+	provider, ok := d.adapters[name].(interface {
+		Models(context.Context, string) ([]harness.ModelChoice, error)
+	})
+	if !ok {
+		return nil, errors.New("model discovery unavailable")
+	}
+	return provider.Models(ctx, cwd)
 }

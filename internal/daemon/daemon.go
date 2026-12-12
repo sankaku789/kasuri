@@ -201,7 +201,7 @@ func (d *Daemon) runActor(a *SessionActor) {
 			return
 		}
 		thread := a.thread
-		if d.mcpDir != "" && thread.Permission != "no_tools" && d.adapters[thread.Harness].Capabilities()["mcp_injection"] == true {
+		if d.mcpDir != "" && thread.Permission == "default" && d.adapters[thread.Harness].Capabilities()["mcp_injection"] == true {
 			a.token = uuid.NewString() + uuid.NewString()
 			thread.Token = a.token
 			thread.MCPDir = d.mcpDir

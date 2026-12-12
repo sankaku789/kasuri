@@ -3,8 +3,25 @@ package daemon
 import (
 	"errors"
 	"kasuri/internal/store"
+	"slices"
 	"strings"
 )
+
+var reasoningLevels = []string{"off", "minimal", "low", "medium", "high", "xhigh", "max"}
+
+// A child may narrow its parent's policy, never broaden it.
+func permissionRank(mode string) int {
+	switch mode {
+	case "no_tools":
+		return 0
+	case "read_only":
+		return 1
+	case "default":
+		return 2
+	default:
+		return -1
+	}
+}
 
 func applySettings(t *store.Thread, model, reasoning, permission *string) error {
 	if model != nil {
@@ -23,9 +40,7 @@ func applySettings(t *store.Thread, model, reasoning, permission *string) error 
 		t.Model = *model
 	}
 	if reasoning != nil {
-		switch *reasoning {
-		case "", "off", "minimal", "low", "medium", "high", "xhigh", "max":
-		default:
+		if *reasoning != "" && !slices.Contains(reasoningLevels, *reasoning) {
 			return errors.New("invalid reasoning level")
 		}
 		t.Reasoning = *reasoning
@@ -34,18 +49,16 @@ func applySettings(t *store.Thread, model, reasoning, permission *string) error 
 		return errors.New("OpenCode reasoning selection requires a model")
 	}
 	if permission != nil {
-		if t.Harness == "opencode" && t.Native != "" && t.Permission == "no_tools" && *permission == "default" {
+		if t.Harness == "opencode" && t.Native != "" && t.Permission == "no_tools" && *permission != "no_tools" {
 			return errors.New("create a new OpenCode session to remove the deny-all policy")
 		}
-		switch *permission {
-		case "default", "no_tools":
-			t.Permission = *permission
-		default:
+		if permissionRank(*permission) < 0 {
 			return errors.New("unsupported permission mode")
 		}
+		t.Permission = *permission
 	}
-	if t.Permission == "no_tools" && t.Harness != "opencode" && t.Harness != "pi" {
-		return errors.New("ACP profile cannot enforce no_tools")
+	if (t.Permission == "no_tools" || t.Permission == "read_only") && t.Harness != "opencode" && t.Harness != "pi" {
+		return errors.New("ACP profile cannot enforce " + t.Permission)
 	}
 	return nil
 }

@@ -37,7 +37,7 @@ export KASURI_ACP_PROFILES='{"local":{"command":"my-agent","args":["acp"],"mcp":
 kasuri daemon
 ```
 
-起動後に F2 または `/new local /absolute/project/path` で選択します。名前は英数字・ハイフン・アンダースコアで、`pi` と `opencode` は予約済みです。実行ファイルと引数はシェルを介さず渡します。追加プロファイルの内部 MCP は既定で無効です。`mcp:true` はセッション固有のトークンを渡すので信頼できるエージェントだけに指定してください。追加プロファイルは `default` のみで、`no_tools` が必要な委譲先にはできません。モデル・推論の選択はエージェントが提供する設定に依存します。`/models` は候補取得のため一時的に ACP セッションを起動します。
+起動後に F2 または `/new local /absolute/project/path` で選択します。名前は英数字・ハイフン・アンダースコアで、`pi` と `opencode` は予約済みです。実行ファイルと引数はシェルを介さず渡します。追加プロファイルの内部 MCP は既定で無効です。`mcp:true` はセッション固有のトークンを渡すので信頼できるエージェントだけに指定してください。追加プロファイルは `default` のみで、`read_only` や `no_tools` の委譲先にはできません。モデル・推論の選択はエージェントが提供する設定に依存します。`/models` は候補取得のため一時的に ACP セッションを起動します。
 
 TUI を使わず JSON-RPC 2.0/NDJSON で接続することもできます。
 
@@ -59,10 +59,31 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"daemon.hello"}' | "$KASURI_BIN"
 
 - SQLite WAL にスレッドと確定履歴を保存します。`run.send` は `thread_id` と `client_msg_id` で冪等です。再接続時は `thread.timeline` の `after_seq` で取得できます。生成途中の差分は保存しません。
 - プロセスは最初のプロンプトで起動します。アイドル回収とネイティブ Resume、稼働上限到達時の Idle LRU 回収を実装しています。クラッシュ後のプロセス照合・回収は Linux のみです。PID を照合できないプロセスにはシグナルを送りません。
-- Pi の内部 MCP は組み込み MCP が有効な版の Pi を使います。ACP は新規作成・再開時の `mcpServers` で `kasuri mcp-bridge` を注入します。OpenCode は Kasuri の非公開トークンと、[OpenCode が付与する起点セッション ID](https://opencode.ai/docs/mcp-servers/#context) の両方を照合します。ID の欠落・不一致とトークン失効時は拒否します。ローカルユーザーと Harness を信頼する構成で、同一 OS ユーザー内のサンドボックスではありません。新規委譲は同じ作業ディレクトリに限定します。異種 Harness への委譲は `no_tools` で実行し、親のモデル・推論設定を継承しません。別権限コンテキストへのメッセージは送信元を待機させ、TUI の `/review` → `/yes` または `/no` で決定します。待機グラフの閉路は即時拒否します。上限は稼働 8、委譲深度 2、メッセージ連鎖 4 ホップ、宛先ごとの追加メッセージ 4、待機 2 分です。
-- 利用量は Pi の稼働セッション内の統計、または OpenCode ホストの当日集計です。プロバイダー側の残量・リセット時刻は取得しません。Pi と OpenCode の権限モードはネイティブ設定を使う `default` と、ツールを無効化する `no_tools` です。既存の OpenCode セッションから全拒否を解除する場合は新規スレッドを作成します。OpenCode のモデル指定は `provider/id` 形式です。
+- Pi の内部 MCP は組み込み MCP が有効な版の Pi を使います。ACP は新規作成・再開時の `mcpServers` で `kasuri mcp-bridge` を注入します。OpenCode は Kasuri の非公開トークンと、[OpenCode が付与する起点セッション ID](https://opencode.ai/docs/mcp-servers/#context) の両方を照合します。ID の欠落・不一致とトークン失効時は拒否します。ローカルユーザーと Harness を信頼する構成で、同一 OS ユーザー内のサンドボックスではありません。新規委譲は同じ作業ディレクトリに限定します。異種 Harness への委譲でも親の権限モードを継承します。モデル・推論設定は同じ Harness の場合だけ継承します。別権限コンテキストへのメッセージは送信元を待機させ、TUI の `/review` → `/yes` または `/no` で決定します。待機グラフの閉路は即時拒否します。上限は稼働 8、委譲深度 2、メッセージ連鎖 4 ホップ、宛先ごとの追加メッセージ 4、待機 2 分です。
+- 利用量は Pi の稼働セッション内の統計、または OpenCode ホストの当日集計です。プロバイダー側の残量・リセット時刻は取得しません。Pi と OpenCode の権限モードはネイティブ設定を使う `default`、読み取り用の `read_only`、ツールを無効化する `no_tools` です。既存の OpenCode セッションから全拒否を解除する場合は新規スレッドを作成します。OpenCode のモデル指定は `provider/id` 形式です。
 - **Notion メモの MVP に対する未実装部分:** イベントを公開しない拡張のバックグラウンド作業は検知できません。開始・終了イベントを通知するツールと Pi の `pi-subagents` 非同期イベントはターン終了後も追跡します。
 - Linux ローカル経路に加え、一時鍵を使った OpenSSH 接続で切断中の模擬ターン継続と履歴の再同期を確認しています。別ホストのネットワーク経路、WSL 実機、外部モデルの有料ターンは未検証です。Harness 稼働中の RSS と疑似端末の入力→出力時間は検証表に記録しています。Pi と OpenCode の実プロセスでは、ループバックの模擬モデルを使って送信から応答確定までを確認しました。Pi は Daemon 再起動後のネイティブ履歴復元を、OpenCode は別プロセスの MCP 登録が見えないことと `no_tools` の拒否を検証しています。Daemon 単体の一回の計測では、アイドル RSS 11.11 MiB、1,000 スレッドの一覧 7.91 ms、履歴 100 件の再同期 1.28 ms、取得後 RSS 14.72 MiB でした（Harness なし、Linux、ローカルソケット）。
+
+## MCP で調査を委譲する
+
+`list_harnesses` で委譲先を選び、`list_models({"harness":"pi"})` の `models[].id` をプロバイダー名込みで指定します。たとえば `openai-codex/gpt-6-luna` と `openai/gpt-6-luna` は別の指定です。候補の取得は認証や残量を保証しません。
+
+`delegate_task` の引数例（実際の一覧にある ID を使用）:
+
+```json
+{
+  "harness": "pi",
+  "model": "openai-codex/gpt-6-luna",
+  "reasoning": "medium",
+  "permission_mode": "read_only",
+  "prompt": "各ディレクトリの README を読んで概要をまとめて",
+  "handoff": {"goal": "構成調査", "summary": "変更は不要"}
+}
+```
+
+- `permission_mode` を省略すると親と同じ権限です。異種間も委譲時の追加承認はなく、`default` では委譲先の設定次第で編集やシェル実行が可能です。親より強い指定は拒否します（`default` > `read_only` > `no_tools`）。
+- `read_only` は Pi で read・grep・find・ls、OpenCode 2 で read・grep・glob を許可します。読み取り先を作業ディレクトリ内に隔離する仕組みではありません。`read_only` と `no_tools` では内部 MCP を注入しないため再委譲はできません。
+- TUI で自分のスレッドを読み取り専用にするには F5 または `/settings permission read_only` を使います。子だけを制限したい場合は親を `default` のままにして、委譲時に指定します。
 
 ## 検証
 
@@ -79,4 +100,4 @@ PYTHONDONTWRITEBYTECODE=1 python3 tests/smoke_tui_pty.py ./kasuri
 (cd tui && npm ci && npm test)
 ```
 
-OpenCode のスモークテストは、一時データ領域で独立した 2 セッション、モデル一覧、解放、再起動後の Resume を検証し、モデルにはプロンプトを送信しません。
+`smoke_opencode_loopback.py` には OpenCode 2 と Pi の両方が必要です。Go の `TestOpenCodeV2Smoke` は一時データ領域で独立した 2 セッション、モデル一覧、解放、再起動後の Resume を検証し、モデルにはプロンプトを送信しません。
