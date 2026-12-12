@@ -41,7 +41,7 @@ const input = new Editor(tui, {
   selectList: selectTheme,
 }, { autocompleteMaxVisible: 5 });
 input.setAutocompleteProvider(new CombinedAutocompleteProvider([
-  ['new', 'Create a thread: pi|opencode /cwd'], ['split', 'Pin or unpin a transcript'],
+  ['new', 'Create a thread: HARNESS /cwd'], ['split', 'Pin or unpin a transcript'],
   ['cancel', 'Cancel the running turn'], ['diff', 'View tracked Git changes'],
   ['tools', 'Toggle tool output'], ['sidebar', 'Toggle thread status sidebar'], ['models', 'Browse model choices'], ['usage', 'View usage'],
   ['settings', 'Update model, reasoning or permission'], ['review', 'Read the pending delivery request'],
@@ -560,7 +560,7 @@ input.onSubmit = (value) => {
     if (host.phase !== 'online') throw new Error(`${host.target.name} is ${host.phase}; see the connection status above.`);
     if (value.startsWith('/new ')) {
       const [, harness, cwd] = value.match(/^\/new\s+(\S+)\s+(.+)$/) ?? [];
-      if (!cwd) throw new Error('Usage: /new pi|opencode /path');
+      if (!cwd) throw new Error('Usage: /new HARNESS /path');
       await createThread(host, harness, cwd);
     } else if (value.startsWith('!')) {
       const command = value.slice(1).trim();

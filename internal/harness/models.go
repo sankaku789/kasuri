@@ -3,9 +3,11 @@ package harness
 import (
 	"context"
 	"errors"
-	"net/url"
 	"os/exec"
 	"strings"
+
+	"github.com/google/uuid"
+	"kasuri/internal/store"
 )
 
 type ModelChoice struct {
@@ -52,39 +54,55 @@ func parsePiModels(output string) ([]ModelChoice, error) {
 	}
 	return choices, nil
 }
-func (a *OpenCodeAdapter) Models(ctx context.Context, cwd string) ([]ModelChoice, error) {
-	s, err := a.acquire(ctx)
+func configOption(opts Object, category string) Object {
+	options, _ := opts["configOptions"].([]any)
+	for _, v := range options {
+		option, _ := v.(Object)
+		if option["category"] == category || option["id"] == category || (category == "thought_level" && (option["id"] == "reasoning" || option["id"] == "variant")) {
+			return option
+		}
+	}
+	return nil
+}
+func configChoices(option Object) []ModelChoice {
+	choices := []ModelChoice{}
+	items, _ := option["options"].([]any)
+	for _, v := range items {
+		o, _ := v.(Object)
+		if o["options"] != nil {
+			choices = append(choices, configChoices(o)...)
+			continue
+		}
+		if id := StringAt(o, "value"); id != "" {
+			choices = append(choices, ModelChoice{ID: id, Name: StringAt(o, "name")})
+		}
+	}
+	return choices
+}
+func (a *ACPAdapter) Models(ctx context.Context, cwd string) ([]ModelChoice, error) {
+	h, err := a.OpenSession(ctx, store.Thread{ID: "models-" + uuid.NewString(), Cwd: cwd})
 	if err != nil {
 		return nil, err
 	}
-	defer a.release()
-	var response struct {
-		Data []struct {
-			Provider string `json:"providerID"`
-			Model    string `json:"modelID"`
-			Name     string `json:"name"`
-			Enabled  bool   `json:"enabled"`
-			Variants []struct {
-				ID string `json:"id"`
-			} `json:"variants"`
-		} `json:"data"`
-	}
-	path := "/api/model?" + url.Values{"location[directory]": []string{cwd}}.Encode()
-	if err = s.json(ctx, "GET", path, nil, &response); err != nil {
-		return nil, err
-	}
-	choices := []ModelChoice{}
-	for _, m := range response.Data {
-		if !m.Enabled || m.Provider == "" || m.Model == "" {
-			continue
-		}
-		item := ModelChoice{ID: m.Provider + "/" + m.Model, Name: m.Name}
-		for _, v := range m.Variants {
-			if v.ID != "" {
-				item.Reasoning = append(item.Reasoning, v.ID)
+	defer h.Close()
+	opts := h.(*acpSession).options
+	model := configOption(opts, "model")
+	choices := configChoices(model)
+	if model == nil {
+		legacy, _ := ObjectAt(opts, "models")["availableModels"].([]any)
+		for _, v := range legacy {
+			m, _ := v.(Object)
+			if id := StringAt(m, "modelId"); id != "" {
+				choices = append(choices, ModelChoice{ID: id, Name: StringAt(m, "name")})
 			}
 		}
-		choices = append(choices, item)
+	}
+	for i := range choices {
+		if choices[i].ID == model["currentValue"] {
+			for _, level := range configChoices(configOption(opts, "thought_level")) {
+				choices[i].Reasoning = append(choices[i].Reasoning, level.ID)
+			}
+		}
 	}
 	return choices, nil
 }

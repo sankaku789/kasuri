@@ -57,7 +57,7 @@ type SessionActor struct {
 }
 
 func newDaemon(ctx context.Context, db *sql.DB) *Daemon {
-	return &Daemon{ctx: ctx, db: db, changed: make(chan struct{}), actors: map[string]*SessionActor{}, clients: map[*client]map[string]bool{}, adapters: map[string]harness.ProviderAdapter{"pi": harness.PiAdapter{Command: "pi", Ledger: harness.NewProcessLedger(db)}, "opencode": &harness.OpenCodeAdapter{Command: "opencode", Ledger: harness.NewProcessLedger(db)}}}
+	return &Daemon{ctx: ctx, db: db, changed: make(chan struct{}), actors: map[string]*SessionActor{}, clients: map[*client]map[string]bool{}, adapters: map[string]harness.ProviderAdapter{"pi": harness.PiAdapter{Command: "pi", Ledger: harness.NewProcessLedger(db)}, "opencode": harness.OpenCodeProfile(harness.NewProcessLedger(db))}}
 }
 func (d *Daemon) emitLocked(thread, method string, payload any) {
 	m := harness.Object{"jsonrpc": "2.0", "method": method, "params": payload}
@@ -113,6 +113,9 @@ func (d *Daemon) sendWithHopLocked(thread, key, prompt string, hop int) (harness
 	t, err := d.thread(thread)
 	if err != nil {
 		return nil, err
+	}
+	if d.adapters[t.Harness] == nil {
+		return nil, errors.New("harness profile is not configured")
 	}
 	if t.Archived {
 		return nil, errors.New("thread is archived")
@@ -198,17 +201,11 @@ func (d *Daemon) runActor(a *SessionActor) {
 			return
 		}
 		thread := a.thread
-		if d.mcpDir != "" && thread.Permission != "no_tools" {
+		if d.mcpDir != "" && thread.Permission != "no_tools" && d.adapters[thread.Harness].Capabilities()["mcp_injection"] == true {
 			a.token = uuid.NewString() + uuid.NewString()
 			thread.Token = a.token
 			thread.MCPDir = d.mcpDir
-			if thread.Harness == "opencode" {
-				a.mcpNative = thread.Native
-				if a.mcpNative == "" {
-					a.mcpNative = "ses_" + uuid.NewString()
-				}
-				thread.MCPNative = a.mcpNative
-			}
+			a.mcpNative = ""
 		}
 		d.mu.Unlock()
 		adapter := d.adapters[thread.Harness]
@@ -220,6 +217,7 @@ func (d *Daemon) runActor(a *SessionActor) {
 		d.mu.Lock()
 		a.handle = h
 		a.thread.Native = h.NativeSessionID()
+		a.mcpNative = a.thread.Native
 		_, err = d.db.Exec(`UPDATE threads SET native_session_id=? WHERE id=?`, a.thread.Native, id)
 		if err == nil && !a.stopped {
 			err = d.stateLocked(a, "running")

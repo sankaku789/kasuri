@@ -39,7 +39,10 @@ func (d *Daemon) usage(harnessName, id string) (harness.Object, error) {
 			return nil, err
 		}
 		return harness.Object{"scope": "session", "source": "pi.get_session_stats", "stats": stats}, nil
-	case *harness.OpenCodeAdapter:
+	case *harness.ACPAdapter:
+		if a.Name != "opencode" {
+			return nil, errors.New("usage unsupported")
+		}
 		data, err := exec.CommandContext(ctx, a.Command, "stats", "--days", "0", "--cost", "--json").Output()
 		if err != nil {
 			return nil, fmt.Errorf("OpenCode stats: %w", err)

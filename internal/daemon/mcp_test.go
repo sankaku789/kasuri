@@ -72,7 +72,7 @@ func TestMCPDelegationGuards(t *testing.T) {
 	if !child.Archived || !child.HandoffDelivered {
 		t.Fatal("child result not marked delivered")
 	}
-	d.adapters["opencode"] = &harness.OpenCodeAdapter{Command: "/nonexistent-opencode"}
+	d.adapters["opencode"] = &harness.ACPAdapter{Name: "opencode", Command: "/nonexistent-opencode"}
 	over := harness.Object{"harness": "opencode", "permission_mode": "default", "prompt": "test", "handoff": harness.Object{"goal": "g", "summary": "s"}}
 	if _, err = call("test-token", "delegate_task", over); err == nil {
 		t.Fatal("cross-harness delegation raised the permission ceiling")

@@ -2,7 +2,7 @@
 
 # kasuri
 
-Pi と OpenCode 2 のセッションをホストごとに管理するローカル Agent Multiplexer です。
+Pi と ACP 対応エージェント（標準は OpenCode 2）のセッションをホストごとに管理するローカル Agent Multiplexer です。
 
 ## 起動
 
@@ -16,7 +16,7 @@ npm ci
 npm start
 ```
 
-TUI で接続先が `online` になったら、`F2` で Harness を選び、接続先の作業ディレクトリを入力します。`F3` はスレッド一覧、`F4` は承認・質問への応答、`F5` はモデル・推論・権限設定、`F6` はツール出力の詳細です。実行中に入力欄が空なら `Esc` で中断できます。入力欄の上に現在の宛先・モデルと、受付・実行・完了・失敗の状態を表示します。接続できないときは画面上部に理由を表示します。`/new pi /absolute/project/path` または `/new opencode /absolute/project/path` を入力してスレッドを作成し、そのままプロンプトを送信します。`Ctrl+↑`/`Ctrl+↓` で選択、入力欄が空のとき `Tab` でホスト切り替え、`/` でコマンド候補、`Shift+Enter` でプロンプトを改行、`PgUp`/`PgDn` でキャッシュ済み履歴をスクロール、`/split` で選択中の会話を右ペインに固定できます。`/cancel` で実行中断、`/diff` で Git 差分を表示します。`/tools` でツール呼び出しと結果に絞り込み、`/usage` で利用量、`/models` でモデル候補を表示します。`/settings model|reasoning|permission VALUE` で次回起動時の設定を変更できます。確認は `/yes` または `/no`、入力・選択は `/answer TEXT`、OpenCode のフォームは `/answer {"field":"value"}` で回答します。
+TUI で接続先が `online` になったら、`F2` で Harness を選び、接続先の作業ディレクトリを入力します。`F3` はスレッド一覧、`F4` は承認・質問への応答、`F5` はモデル・推論・権限設定、`F6` はツール出力の詳細です。実行中に入力欄が空なら `Esc` で中断できます。入力欄の上に現在の宛先・モデルと、受付・実行・完了・失敗の状態を表示します。接続できないときは画面上部に理由を表示します。`/new pi /absolute/project/path` または `/new opencode /absolute/project/path` を入力してスレッドを作成し、そのままプロンプトを送信します。`Ctrl+↑`/`Ctrl+↓` で選択、入力欄が空のとき `Tab` でホスト切り替え、`/` でコマンド候補、`Shift+Enter` でプロンプトを改行、`PgUp`/`PgDn` でキャッシュ済み履歴をスクロール、`/split` で選択中の会話を右ペインに固定できます。`/cancel` で実行中断、`/diff` で Git 差分を表示します。`/tools` でツール呼び出しと結果に絞り込み、`/usage` で利用量、`/models` でモデル候補を表示します。`/settings model|reasoning|permission VALUE` で次回起動時の設定を変更できます。確認は `/yes` または `/no`、入力・選択は `/answer TEXT` で回答します。
 
 SSH は接続先、WSL はディストリビューション内の PATH に `kasuri` を置きます。作業ディレクトリも接続先のパスを指定します。Windows 側で TUI を起動する場合は `--wsl DISTRO` または `--ssh HOST` を指定してください。WSL 実機確認では Windows の PowerShell から `wsl.exe -d Ubuntu -- kasuri proxy` を起動し、下記と同じ JSON-RPC を送信します。その後 TUI の `--wsl Ubuntu` で実行中に切断・再起動し、同じスレッドの確定履歴が表示されることを確認してください。
 
@@ -24,7 +24,20 @@ SSH は接続先、WSL はディストリビューション内の PATH に `kasu
 npm start -- --ssh my-host --wsl Ubuntu
 ```
 
-`kasuri proxy` は必要に応じて Daemon を起動します。Daemon のデータは `${XDG_CONFIG_HOME:-$HOME/.config}/kasuri` に置かれます。`KASURI_HOME` で変更する場合は、所有ユーザーのみがアクセスできる `0700` のディレクトリを指定してください。Daemon は Unix ソケットのみで受け付けます。OpenCode 2 の内部サーバーはランダムなポートでループバックに限定し、起動ごとに認証情報を生成します。
+`kasuri proxy` は必要に応じて Daemon を起動します。Daemon のデータは `${XDG_CONFIG_HOME:-$HOME/.config}/kasuri` に置かれます。`KASURI_HOME` で変更する場合は、所有ユーザーのみがアクセスできる `0700` のディレクトリを指定してください。Daemon は Unix ソケットのみで受け付けます。Kasuri は OpenCode 用の HTTP サーバーを起動しません。
+
+## ACP プロファイル
+
+`/new opencode /absolute/project/path` は引き続き使えます。Daemon がスレッドごとに `opencode acp` を起動し、標準入出力で ACP v1 を話します。既存のネイティブ ID は `session/load` に渡します。履歴がない場合や再開非対応の場合は別セッションに黙って切り替えません。Pi は従来の RPC のままです。
+
+追加のエージェントは **Daemon を起動するホスト** で設定します。例（`my-agent` は実際のコマンドに置き換えます）:
+
+```sh
+export KASURI_ACP_PROFILES='{"local":{"command":"my-agent","args":["acp"],"mcp":false}}'
+kasuri daemon
+```
+
+起動後に F2 または `/new local /absolute/project/path` で選択します。名前は英数字・ハイフン・アンダースコアで、`pi` と `opencode` は予約済みです。実行ファイルと引数はシェルを介さず渡します。追加プロファイルの内部 MCP は既定で無効です。`mcp:true` はセッション固有のトークンを渡すので信頼できるエージェントだけに指定してください。追加プロファイルは `default` のみで、`no_tools` が必要な委譲先にはできません。モデル・推論の選択はエージェントが提供する設定に依存します。`/models` は候補取得のため一時的に ACP セッションを起動します。
 
 TUI を使わず JSON-RPC 2.0/NDJSON で接続することもできます。
 
@@ -38,7 +51,7 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"daemon.hello"}' | "$KASURI_BIN"
 
 - `cmd/kasuri/` — Go CLI の起動点
 - `internal/daemon/` — RPC、セッション管理、内部 MCP
-- `internal/harness/` — Pi／OpenCode アダプターとプロセス管理
+- `internal/harness/` — Pi／ACP アダプターとプロセス管理
 - `internal/store/` — SQLite の初期化、マイグレーション、永続レコードの型
 - `tui/` — Node.js の端末 UI
 
@@ -46,10 +59,10 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"daemon.hello"}' | "$KASURI_BIN"
 
 - SQLite WAL にスレッドと確定履歴を保存します。`run.send` は `thread_id` と `client_msg_id` で冪等です。再接続時は `thread.timeline` の `after_seq` で取得できます。生成途中の差分は保存しません。
 - プロセスは最初のプロンプトで起動します。アイドル回収とネイティブ Resume、稼働上限到達時の Idle LRU 回収を実装しています。クラッシュ後のプロセス照合・回収は Linux のみです。PID を照合できないプロセスにはシグナルを送りません。
-- Pi の内部 MCP は組み込み MCP が有効な版の Pi を使います。OpenCode はセッション作成前に共有サーバーへ登録し、Kasuri の非公開トークンと、[OpenCode が付与する起点セッション ID](https://opencode.ai/docs/mcp-servers/#context) の両方を照合します。ID の欠落・不一致とトークン失効時は拒否します。ローカルユーザーと Harness を信頼する構成で、同一 OS ユーザー内のサンドボックスではありません。新規委譲は同じ作業ディレクトリに限定します。異種 Harness への委譲は `no_tools` で実行し、親のモデル・推論設定を継承しません。別権限コンテキストへのメッセージは送信元を待機させ、TUI の `/review` → `/yes` または `/no` で決定します。待機グラフの閉路は即時拒否します。上限は稼働 8、委譲深度 2、メッセージ連鎖 4 ホップ、宛先ごとの追加メッセージ 4、待機 2 分です。
+- Pi の内部 MCP は組み込み MCP が有効な版の Pi を使います。ACP は新規作成・再開時の `mcpServers` で `kasuri mcp-bridge` を注入します。OpenCode は Kasuri の非公開トークンと、[OpenCode が付与する起点セッション ID](https://opencode.ai/docs/mcp-servers/#context) の両方を照合します。ID の欠落・不一致とトークン失効時は拒否します。ローカルユーザーと Harness を信頼する構成で、同一 OS ユーザー内のサンドボックスではありません。新規委譲は同じ作業ディレクトリに限定します。異種 Harness への委譲は `no_tools` で実行し、親のモデル・推論設定を継承しません。別権限コンテキストへのメッセージは送信元を待機させ、TUI の `/review` → `/yes` または `/no` で決定します。待機グラフの閉路は即時拒否します。上限は稼働 8、委譲深度 2、メッセージ連鎖 4 ホップ、宛先ごとの追加メッセージ 4、待機 2 分です。
 - 利用量は Pi の稼働セッション内の統計、または OpenCode ホストの当日集計です。プロバイダー側の残量・リセット時刻は取得しません。Pi と OpenCode の権限モードはネイティブ設定を使う `default` と、ツールを無効化する `no_tools` です。既存の OpenCode セッションから全拒否を解除する場合は新規スレッドを作成します。OpenCode のモデル指定は `provider/id` 形式です。
 - **Notion メモの MVP に対する未実装部分:** イベントを公開しない拡張のバックグラウンド作業は検知できません。開始・終了イベントを通知するツールと Pi の `pi-subagents` 非同期イベントはターン終了後も追跡します。
-- Linux ローカル経路に加え、一時鍵を使った OpenSSH 接続で切断中の模擬ターン継続と履歴の再同期を確認しています。別ホストのネットワーク経路、WSL 実機、外部モデルの有料ターンは未検証です。Harness 稼働中の RSS と疑似端末の入力→出力時間は検証表に記録しています。Pi と OpenCode の実プロセスでは、ループバックの模擬モデルを使って送信から応答確定までを確認しました。Pi は Daemon 再起動後のネイティブ履歴復元を、OpenCode は共有サーバー上の別セッションが MCP 登録を使えないことを検証しています。Daemon 単体の一回の計測では、アイドル RSS 11.11 MiB、1,000 スレッドの一覧 7.91 ms、履歴 100 件の再同期 1.28 ms、取得後 RSS 14.72 MiB でした（Harness なし、Linux、ローカルソケット）。
+- Linux ローカル経路に加え、一時鍵を使った OpenSSH 接続で切断中の模擬ターン継続と履歴の再同期を確認しています。別ホストのネットワーク経路、WSL 実機、外部モデルの有料ターンは未検証です。Harness 稼働中の RSS と疑似端末の入力→出力時間は検証表に記録しています。Pi と OpenCode の実プロセスでは、ループバックの模擬モデルを使って送信から応答確定までを確認しました。Pi は Daemon 再起動後のネイティブ履歴復元を、OpenCode は別プロセスの MCP 登録が見えないことと `no_tools` の拒否を検証しています。Daemon 単体の一回の計測では、アイドル RSS 11.11 MiB、1,000 スレッドの一覧 7.91 ms、履歴 100 件の再同期 1.28 ms、取得後 RSS 14.72 MiB でした（Harness なし、Linux、ローカルソケット）。
 
 ## 検証
 
@@ -59,7 +72,6 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"daemon.hello"}' | "$KASURI_BIN"
 go test -race ./...
 go vet ./...
 KASURI_TEST_OPENCODE=1 go test -run TestOpenCodeV2Smoke -v ./internal/harness
-KASURI_TEST_MCP_BIN="$PWD/kasuri" go test -run TestOpenCodeMCPRegistration -v ./internal/harness
 PYTHONDONTWRITEBYTECODE=1 python3 tests/smoke_opencode_loopback.py ./kasuri
 PYTHONDONTWRITEBYTECODE=1 python3 tests/smoke_pi_loopback.py ./kasuri
 # Linux: tui/ で npm ci を実行してから
@@ -67,4 +79,4 @@ PYTHONDONTWRITEBYTECODE=1 python3 tests/smoke_tui_pty.py ./kasuri
 (cd tui && npm ci && npm test)
 ```
 
-OpenCode のスモークテストは、一時データ領域で 2 セッションの共有サーバー、解放、再起動後の Resume を検証し、モデルにはプロンプトを送信しません。
+OpenCode のスモークテストは、一時データ領域で独立した 2 セッション、モデル一覧、解放、再起動後の Resume を検証し、モデルにはプロンプトを送信しません。

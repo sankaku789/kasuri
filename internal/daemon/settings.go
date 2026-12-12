@@ -44,5 +44,8 @@ func applySettings(t *store.Thread, model, reasoning, permission *string) error 
 			return errors.New("unsupported permission mode")
 		}
 	}
+	if t.Permission == "no_tools" && t.Harness != "opencode" && t.Harness != "pi" {
+		return errors.New("ACP profile cannot enforce no_tools")
+	}
 	return nil
 }

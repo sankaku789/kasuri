@@ -7,6 +7,7 @@ import http.server
 import json
 import os
 from pathlib import Path
+import re
 import socket
 import subprocess
 import sys
@@ -29,6 +30,7 @@ def run(binary):
     ready, release = threading.Event(), threading.Event()
     first_tool = []
     outcomes = {}
+    denied = []
 
     class Model(http.server.BaseHTTPRequestHandler):
         def log_message(self, *_args):
@@ -40,7 +42,15 @@ def run(binary):
             second = any("FOREIGN_FIXTURE" in json.dumps(m) for m in messages if m.get("role") == "user")
             names = [tool["function"]["name"] for tool in request.get("tools", []) if "function" in tool]
             results = [m["content"] for m in messages if m.get("role") == "tool"]
-            if results:
+            if any("DENY_FIXTURE" in str(m) for m in messages):
+                if results:
+                    denied.extend(results)
+                    delta = {"role": "assistant", "content": "denial verified"}
+                    finish = "stop"
+                else:
+                    delta = {"role": "assistant", "tool_calls": [{"index": 0, "id": "call_denied", "type": "function", "function": {"name": "skill", "arguments": json.dumps({"id": "fixture"})}}]}
+                    finish = "tool_calls"
+            elif results:
                 outcomes[second] = json.dumps(results)
                 if not second:
                     ready.set()
@@ -48,12 +58,14 @@ def run(binary):
                 delta = {"role": "assistant", "content": "loopback fixture complete"}
                 finish = "stop"
             else:
-                if not second:
-                    first_tool.extend(name for name in names if name.startswith("kasuri-") and name.endswith("_list_harnesses"))
-                if not first_tool or first_tool[0] not in names:
+                catalog = re.findall(r'tools\["(kasuri-[\w-]+)"\]\.list_harnesses', "\n".join(str(m["content"]) for m in messages))
+                if not catalog or "execute" not in names:
                     self.send_error(400, "registration not visible in fixture")
                     return
-                delta = {"role": "assistant", "tool_calls": [{"index": 0, "id": "call_fixture", "type": "function", "function": {"name": first_tool[0], "arguments": "{}"}}]}
+                if not second:
+                    first_tool.extend(catalog)
+                code = f'return await tools["{first_tool[0]}"].list_harnesses()'
+                delta = {"role": "assistant", "tool_calls": [{"index": 0, "id": "call_fixture", "type": "function", "function": {"name": "execute", "arguments": json.dumps({"code": code})}}]}
                 finish = "tool_calls"
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
@@ -69,6 +81,9 @@ def run(binary):
         config_dir.mkdir(parents=True)
         state = root / "kasuri"
         state.mkdir(mode=0o700)
+        skill = config_dir / "skills" / "fixture"
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text("---\nname: fixture\ndescription: test\n---\nPRIVATE_MARKER\n")
         port = model.server_port
         config = {
             "model": "fixture/coder",
@@ -98,8 +113,8 @@ def run(binary):
                 assert "result" in response, response
                 return response["result"]
 
-            def start(prompt):
-                thread = rpc("thread.create", harness="opencode", cwd=tmp, model="fixture/coder")
+            def start(prompt, permission="default"):
+                thread = rpc("thread.create", harness="opencode", permission_mode=permission, cwd=tmp, model="fixture/coder")
                 rpc("run.send", thread_id=thread["id"], client_msg_id="fixture", prompt=prompt)
                 return thread["id"]
 
@@ -116,10 +131,16 @@ def run(binary):
                 assert "native_resume" in outcomes[False], outcomes[False]
                 second = start("FOREIGN_FIXTURE")
                 await_value(lambda: completed(second))
-                assert "invalid or inactive session token" in outcomes[True], outcomes[True]
+                assert "Unknown tool" in outcomes[True] and first_tool[0] in outcomes[True], outcomes[True]
                 release.set()
                 await_value(lambda: completed(first))
-                print("PASS: own OpenCode MCP call succeeds; another live session cannot use that registration")
+                items = rpc("thread.timeline", thread_id=first)["items"]
+                assert any(i["kind"] == "assistant_message" and "loopback fixture complete" in i["payload"]["text"] for i in items), items
+                assert {"tool_call", "tool_result"} <= {i["kind"] for i in items}
+                restricted = start("DENY_FIXTURE", "no_tools")
+                await_value(lambda: completed(restricted))
+                assert "permission.rejected" in str(denied) and "PRIVATE_MARKER" not in str(denied), denied
+                print("PASS: ACP turn, MCP isolation and no_tools denial")
             finally:
                 release.set()
                 daemon.terminate()
