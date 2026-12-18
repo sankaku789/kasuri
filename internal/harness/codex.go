@@ -55,6 +55,7 @@ type codexSession struct {
 	native    string
 	model     string
 	reasoning string
+	cwd       string
 
 	run        string
 	turnID     string
@@ -219,7 +220,7 @@ func (a *CodexAdapter) spawn(parent context.Context, cwd, owner string, env []st
 	s := &codexSession{
 		ctx: ctx, cancel: cancel, input: in, done: make(chan struct{}), events: make(chan Event, 32),
 		pending: map[string]chan codexReply{}, approvals: map[string]codexApproval{},
-		tools: map[string]Object{}, texts: map[string]*strings.Builder{},
+		tools: map[string]Object{}, texts: map[string]*strings.Builder{}, cwd: cwd,
 	}
 	go func() {
 		defer close(s.done)

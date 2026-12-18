@@ -154,6 +154,12 @@ func (s *codexSession) notification(f codexFrame) {
 			return
 		}
 		item := ObjectAt(p, "item")
+		if StringAt(item, "type") == "exitedReviewMode" {
+			if review := StringAt(item, "review"); review != "" {
+				s.emit("assistant_message", Object{"text": review})
+			}
+			return
+		}
 		if StringAt(item, "type") == "agentMessage" {
 			id := StringAt(item, "id")
 			if id == "" {

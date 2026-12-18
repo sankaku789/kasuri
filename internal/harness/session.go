@@ -16,6 +16,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"github.com/google/uuid"
 )
 
 const MaxFrame = 16 << 20
@@ -36,6 +38,20 @@ type SessionHandle interface {
 	Events() <-chan Event
 	Close()
 }
+
+// RunCommand is an explicit command accepted through the daemon's run.command RPC.
+// It is deliberately separate from SessionHandle so existing harness adapters and
+// ordinary run.send prompts keep their original contract.
+type RunCommand struct {
+	Kind string
+	Name string
+	Args string
+}
+
+type CommandSession interface {
+	SendCommand(context.Context, string, RunCommand) error
+}
+
 type ProviderAdapter interface {
 	OpenSession(context.Context, store.Thread) (SessionHandle, error)
 	Capabilities() Object
@@ -60,6 +76,11 @@ type PiSession struct {
 	closeOnce sync.Once
 	writeMu   sync.Mutex
 	queries   sync.Map
+
+	commandMu   sync.Mutex
+	compactRun  string
+	compactID   string
+	compactDone bool
 }
 
 func NDJSON(r io.Reader) *bufio.Scanner {
@@ -169,7 +190,7 @@ func (a PiAdapter) OpenSession(parent context.Context, t store.Thread) (SessionH
 					continue
 				}
 			}
-			for _, event := range normalizePi(m) {
+			for _, event := range p.processPiMessage(m) {
 				select {
 				case p.events <- event:
 				case <-ctx.Done():
@@ -211,6 +232,85 @@ func (a PiAdapter) OpenSession(parent context.Context, t store.Thread) (SessionH
 		return nil, errors.New("Pi startup timed out")
 	}
 }
+
+func (p *PiSession) processPiMessage(m Object) []Event {
+	switch StringAt(m, "type") {
+	case "response":
+		if StringAt(m, "command") == "compact" || p.isCompactResponse(m) {
+			return p.compactResponse(m)
+		}
+	case "compaction_end":
+		return p.compactionEnd(m)
+	}
+	return normalizePi(m)
+}
+
+func (p *PiSession) isCompactResponse(m Object) bool {
+	id := StringAt(m, "id")
+	if id == "" {
+		return false
+	}
+	p.commandMu.Lock()
+	defer p.commandMu.Unlock()
+	return p.compactRun != "" && !p.compactDone && id == p.compactID
+}
+
+func (p *PiSession) compactResponse(m Object) []Event {
+	p.commandMu.Lock()
+	if p.compactRun == "" || p.compactDone {
+		p.commandMu.Unlock()
+		return nil
+	}
+	if id := StringAt(m, "id"); id != "" && p.compactID != "" && id != p.compactID {
+		p.commandMu.Unlock()
+		return nil
+	}
+	p.compactDone = true
+	p.compactID = ""
+	p.commandMu.Unlock()
+	if m["success"] != true {
+		message := StringAt(m, "error")
+		if message == "" {
+			message = "Pi compact failed"
+		}
+		return []Event{{Kind: "turn_failed", Data: Object{"reason": "failed", "error": message}}}
+	}
+	data := Object{"reason": "compact"}
+	if result := ObjectAt(m, "data"); result != nil {
+		data["result"] = result
+	}
+	return []Event{{Kind: "turn_completed", Data: data}}
+}
+
+func (p *PiSession) compactionEnd(m Object) []Event {
+	p.commandMu.Lock()
+	if p.compactRun == "" || p.compactDone {
+		p.commandMu.Unlock()
+		return nil
+	}
+	aborted, _ := m["aborted"].(bool)
+	message := StringAt(m, "errorMessage")
+	result := ObjectAt(m, "result")
+	if !aborted && message == "" && result == nil {
+		p.commandMu.Unlock()
+		return nil
+	}
+	p.compactDone = true
+	p.compactID = ""
+	p.commandMu.Unlock()
+	if aborted {
+		return []Event{{Kind: "turn_failed", Data: Object{"reason": "aborted", "error": "Pi compact aborted"}}}
+	}
+	if message != "" {
+		return []Event{{Kind: "turn_failed", Data: Object{"reason": "failed", "error": message}}}
+	}
+	data := Object{"reason": "compact"}
+	if result != nil {
+		data["result"] = result
+	}
+	return []Event{{Kind: "turn_completed", Data: data}}
+}
+
 func normalizePi(m Object) []Event {
 	switch StringAt(m, "type") {
 	case "message_update":
@@ -279,7 +379,80 @@ func (p *PiSession) write(m Object) error {
 func (p *PiSession) NativeSessionID() string { return p.native }
 func (p *PiSession) Events() <-chan Event    { return p.events }
 func (p *PiSession) SendTurn(run, prompt string) error {
+	p.commandMu.Lock()
+	if p.compactRun != "" && !p.compactDone && p.compactRun != run {
+		p.commandMu.Unlock()
+		return errors.New("Pi compact already active")
+	}
+	p.compactRun, p.compactID, p.compactDone = "", "", false
+	p.commandMu.Unlock()
 	return p.write(Object{"id": run, "type": "prompt", "message": prompt})
+}
+func (p *PiSession) SendCommand(ctx context.Context, run string, command RunCommand) error {
+	switch command.Kind {
+	case "compact":
+		return p.sendCompact(run, command.Args)
+	case "skill":
+		return p.sendSkill(ctx, run, command.Name, command.Args)
+	default:
+		return fmt.Errorf("Pi does not support command %q", command.Kind)
+	}
+}
+
+func (p *PiSession) sendCompact(run, instructions string) error {
+	p.commandMu.Lock()
+	if p.compactRun != "" && !p.compactDone && p.compactRun != run {
+		p.commandMu.Unlock()
+		return errors.New("Pi compact already active")
+	}
+	id := "compact-" + uuid.NewString()
+	p.compactRun, p.compactID, p.compactDone = run, id, false
+	p.commandMu.Unlock()
+	message := Object{"id": id, "type": "compact"}
+	if instructions != "" {
+		message["customInstructions"] = instructions
+	}
+	if err := p.write(message); err != nil {
+		p.commandMu.Lock()
+		if p.compactID == id {
+			p.compactRun, p.compactID, p.compactDone = "", "", false
+		}
+		p.commandMu.Unlock()
+		return err
+	}
+	return nil
+}
+
+func (p *PiSession) sendSkill(ctx context.Context, run, name, args string) error {
+	queryCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	data, err := p.Query(queryCtx, "get_commands")
+	if err != nil {
+		return fmt.Errorf("Pi skill lookup failed: %w", err)
+	}
+	commands, ok := data["commands"].([]any)
+	if !ok {
+		return errors.New("Pi get_commands returned invalid response")
+	}
+	found := false
+	for _, raw := range commands {
+		command, _ := raw.(Object)
+		if StringAt(command, "source") != "skill" {
+			continue
+		}
+		if commandName := StringAt(command, "name"); commandName == "skill:"+name || commandName == name {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return fmt.Errorf("Pi skill %q is not available", name)
+	}
+	prompt := "/skill:" + name
+	if args != "" {
+		prompt += " " + args
+	}
+	return p.SendTurn(run, prompt)
 }
 func (p *PiSession) CancelTurn(_ string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

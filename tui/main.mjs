@@ -6,6 +6,7 @@ import { CombinedAutocompleteProvider, Editor, Key, SelectList, matchesKey, Proc
 
 import { connectionTargets } from './targets.mjs';
 import { runStatus } from './run-status.mjs';
+import { checkCommandHarness, parseInputCommand } from './commands.mjs';
 import { createTheme, markdownTheme, statusRole } from './theme.mjs';
 import { kasuriLogo } from './logo.mjs';
 import { SIDEBAR_HEADER_ROWS, renderSidebar, sidebarWindow } from './sidebar.mjs';
@@ -224,6 +225,37 @@ async function createThread(host, harness, cwd, title) {
   if (host === current()) {
     threadIndex = Math.max(0, host.threads.findIndex((thread) => thread.id === created.id));
     await load(host, created.id);
+  }
+}
+async function sendExplicitCommand(host, thread, command, value) {
+  const id = thread.id;
+  checkCommandHarness(command, thread.harness);
+  if (host.sending.has(id)) throw new Error('A message is already being sent to this thread.');
+  const previous = host.retryDrafts.get(id);
+  const key = previous?.prompt === value ? previous.key : randomUUID();
+  host.sending.add(id);
+  host.retryDrafts.set(id, { prompt: value, key });
+  message = '';
+  tui.requestRender();
+  try {
+    const params = { thread_id: id, client_msg_id: key, command: command.command, input: value };
+    if (command.kind === 'skill') {
+      params.name = command.name;
+      params.args = command.args;
+    }
+    if (command.kind === 'compact' && command.args) params.args = command.args;
+    const receipt = await request(host, 'run.command', params);
+    host.receipts.set(id, receipt);
+    host.retryDrafts.delete(id);
+  } catch (error) {
+    const failure = /unknown method.*run\.command/i.test(error.message)
+      ? new Error('Explicit commands require a newer Kasuri daemon (run.command is unavailable).')
+      : error;
+    if (host === current() && selected()?.id === id && !input.getText()) input.setText(value);
+    throw failure;
+  } finally {
+    host.sending.delete(id);
+    tui.requestRender();
   }
 }
 function choose(title, items, accept) {
@@ -558,6 +590,7 @@ input.onSubmit = (value) => {
     }
     if (!value.trim()) return;
     if (host.phase !== 'online') throw new Error(`${host.target.name} is ${host.phase}; see the connection status above.`);
+    const explicit = parseInputCommand(value);
     if (value.startsWith('/new ')) {
       const [, harness, cwd] = value.match(/^\/new\s+(\S+)\s+(.+)$/) ?? [];
       if (!cwd) throw new Error('Usage: /new HARNESS /path');
@@ -574,6 +607,9 @@ input.onSubmit = (value) => {
         diff = `${header}\n\n${body}${result.truncated ? '\n… (output truncated)' : ''}`;
         message = `! ${result.command} exited ${result.exit_code} · Esc to return`;
       }
+    } else if (explicit) {
+      if (!id) throw new Error('Create a thread first');
+      await sendExplicitCommand(host, t, explicit, value);
     } else if (value === '/sidebar') {
       sidebarOpen = !sidebarOpen;
     } else {

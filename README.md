@@ -16,7 +16,17 @@ npm ci
 npm start
 ```
 
-TUI で接続先が `online` になったら、`F2` で Harness を選び、接続先の作業ディレクトリを入力します。`F3` はスレッド一覧、`F4` は承認・質問への応答、`F5` はモデル・推論・権限設定、`F6` はツール出力の詳細です。実行中に入力欄が空なら `Esc` で中断できます。入力欄の上に現在の宛先・モデルと、受付・実行・完了・失敗の状態を表示します。接続できないときは画面上部に理由を表示します。`/new pi /absolute/project/path`、`/new opencode /absolute/project/path`、または `/new codex /absolute/project/path` を入力してスレッドを作成し、そのままプロンプトを送信します。`Ctrl+↑`/`Ctrl+↓` で選択、入力欄が空のとき `Tab` でホスト切り替え、`/` でコマンド候補、`Shift+Enter` でプロンプトを改行、`PgUp`/`PgDn` でキャッシュ済み履歴をスクロール、`/split` で選択中の会話を右ペインに固定できます。`/cancel` で実行中断、`/diff` で Git 差分を表示します。`/tools` でツール呼び出しと結果に絞り込み、`/usage` で利用量、`/models` でモデル候補を表示します。`/settings model|reasoning|permission VALUE` で次回起動時の設定を変更できます。確認は `/yes` または `/no`、入力・選択は `/answer TEXT` で回答します。
+TUI で接続先が `online` になったら、`F2` で Harness を選び、接続先の作業ディレクトリを入力します。`F3` はスレッド一覧、`F4` は承認・質問への応答、`F5` はモデル・推論・権限設定、`F6` はツール出力の詳細です。実行中に入力欄が空なら `Esc` で中断できます。入力欄の上に現在の宛先・モデルと、受付・実行・完了・失敗の状態を表示します。接続できないときは画面上部に理由を表示します。`/new pi /absolute/project/path`、`/new opencode /absolute/project/path`、または `/new codex /absolute/project/path` を入力してスレッドを作成し、そのままプロンプトを送信します。`Ctrl+↑`/`Ctrl+↓` で選択、入力欄が空のとき `Tab` でホスト切り替え、`/` でコマンド候補、`Shift+Enter` でプロンプトを改行、`PgUp`/`PgDn` でキャッシュ済み履歴をスクロール、`/split` で選択中の会話を右ペインに固定できます。`/cancel` で実行中断、`/diff` で Git 差分を表示します。`/tools` でツール呼び出しと結果に絞り込み、`/usage` で利用量、`/models` でモデル候補を表示します。`/settings model|reasoning|permission VALUE` で次回起動時の設定を変更できます。確認は `/yes` または `/no`、入力・選択は `/answer TEXT` で回答します。`!` で始まる入力はシェルコマンドを実行し（例: `!git status`）、既存の `/review` は異なる権限コンテキストへの配送承認を表示します。
+
+### 明示コマンドとスキル
+
+TUI の入力先頭で使う明示操作は、既存のプロンプトと区別して Daemon の `run.command` に送ります。通常の `run.send` や MCP からのメッセージ本文はコマンドとして解釈しません。未知・未対応のコマンドや利用できないスキルは通常プロンプトへフォールバックせず、明確なエラーになります。
+
+- `//review` — Codex スレッドで未コミット変更をインラインにレビューします（Codex App Server `review/start`、`target.type=uncommittedChanges`、`delivery=inline`）。引数は受け付けません。
+- `//compact [指示]` — Pi スレッドの会話コンテキストを手動で圧縮します（Pi RPC `compact`）。完了は `turn_completed`、失敗・中断は `turn_failed` として履歴とステータスに反映されます。任意の指示は `customInstructions` として渡します。
+- `$name` / `$name 引数` — Pi または Codex のスキルを明示的に呼び出します。Pi は `get_commands` で `source=skill` のコマンドを確認してから `/skill:name`（と引数）を送ります。Codex は `skills/list` から有効なスキルの名前とパスを解決し、`turn/start` に `type=skill` の入力と引数のテキストを送ります。
+
+通常の文章、金額（例: `$100`）、先頭以外の `$` を含むコード、`//` の直後に空白があるコメント、既存の `/...` コマンドや `!` シェル実行は従来どおりです。`$name` として解釈するのは先頭が小文字のスキル名で、名前の直後が空白または入力末尾のときだけです。
 
 SSH は接続先、WSL はディストリビューション内の PATH に `kasuri` を置きます。作業ディレクトリも接続先のパスを指定します。Windows 側で TUI を起動する場合は `--wsl DISTRO` または `--ssh HOST` を指定してください。WSL 実機確認では Windows の PowerShell から `wsl.exe -d Ubuntu -- kasuri proxy` を起動し、下記と同じ JSON-RPC を送信します。その後 TUI の `--wsl Ubuntu` で実行中に切断・再起動し、同じスレッドの確定履歴が表示されることを確認してください。
 
@@ -41,7 +51,7 @@ kasuri daemon
 
 ## Codex App Server
 
-`/new codex /absolute/project/path` は、Daemon がスレッドごとに `codex app-server` を起動し、標準入出力で JSON-RPC を話します。`codex-cli 0.177.4` のプロトコルで `initialize` / `initialized`、`thread/start` / `thread/resume`、`turn/start` / `turn/interrupt`、`model/list` を使用します。保存済みのネイティブ ID が見つからない場合や一致しない場合は、別スレッドへ切り替えず再試行不可として失敗します。
+`/new codex /absolute/project/path` は、Daemon がスレッドごとに `codex app-server` を起動し、標準入出力で JSON-RPC を話します。`codex-cli 0.177.4` のプロトコルで `initialize` / `initialized`、`thread/start` / `thread/resume`、`turn/start` / `turn/interrupt`、`model/list`、`review/start`、`skills/list` を使用します。保存済みのネイティブ ID が見つからない場合や一致しない場合は、別スレッドへ切り替えず再試行不可として失敗します。
 
 モデルと推論は `/models` の候補と `/settings model|reasoning VALUE` で設定します。モデルには Codex の `models[].id` をそのまま指定し、`/models` が返す `reasoning` の値を推論設定に使えます。利用量（`/usage`）は未対応です。
 
@@ -65,7 +75,7 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"daemon.hello"}' | "$KASURI_BIN"
 
 ## 実装状況と制約
 
-- SQLite WAL にスレッドと確定履歴を保存します。`run.send` は `thread_id` と `client_msg_id` で冪等です。再接続時は `thread.timeline` の `after_seq` で取得できます。生成途中の差分は保存しません。
+- SQLite WAL にスレッドと確定履歴を保存します。`run.send` と `run.command` は `thread_id` と `client_msg_id` で冪等です。`run.command` も元の入力（`//review`、`//compact ...`、`$name ...`）を `user_message` として記録し、同じ受付・アクター経路でスレッド状態・休眠復帰・承認処理を扱います。古い Daemon が `run.command` を認識しない場合、TUI は `run.send` にフォールバックせずエラーを表示します。再接続時は `thread.timeline` の `after_seq` で取得できます。生成途中の差分は保存しません。
 - プロセスは最初のプロンプトで起動します。アイドル回収とネイティブ Resume、稼働上限到達時の Idle LRU 回収を実装しています。クラッシュ後のプロセス照合・回収は Linux のみです。PID を照合できないプロセスにはシグナルを送りません。
 - Pi の内部 MCP は組み込み MCP が有効な版の Pi を使います。ACP は新規作成・再開時の `mcpServers` で `kasuri mcp-bridge` を注入します。OpenCode は Kasuri の非公開トークンと、[OpenCode が付与する起点セッション ID](https://opencode.ai/docs/mcp-servers/#context) の両方を照合します。Codex は `thread/start` / `thread/resume` の `config.mcp_servers` に `kasuri mcp-bridge` を追加し、トークンと起点 ID を `env_vars` で渡します。Codex もトークンと起点 ID の両方を照合し、ID の欠落・不一致とトークン失効時は拒否します。ローカルユーザーと Harness を信頼する構成で、同一 OS ユーザー内のサンドボックスではありません。新規委譲は同じ作業ディレクトリに限定します。異種 Harness への委譲でも親の権限モードを継承します。モデル・推論設定は同じ Harness の場合だけ継承します。別権限コンテキストへのメッセージは送信元を待機させ、TUI の `/review` → `/yes` または `/no` で決定します。待機グラフの閉路は即時拒否します。上限は稼働 8、委譲深度 2、メッセージ連鎖 4 ホップ、宛先ごとの追加メッセージ 4、待機 2 分です。
 - 利用量は Pi の稼働セッション内の統計、または OpenCode ホストの当日集計です。プロバイダー側の残量・リセット時刻は取得しません。Pi と OpenCode の権限モードはネイティブ設定を使う `default`、読み取り用の `read_only`、ツールを無効化する `no_tools` です。既存の OpenCode セッションから全拒否を解除する場合は新規スレッドを作成します。OpenCode のモデル指定は `provider/id` 形式です。Codex は `default` のみ対応し、`read_only` と `no_tools` は拒否します。
