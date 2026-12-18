@@ -57,7 +57,7 @@ type SessionActor struct {
 }
 
 func newDaemon(ctx context.Context, db *sql.DB) *Daemon {
-	return &Daemon{ctx: ctx, db: db, changed: make(chan struct{}), actors: map[string]*SessionActor{}, clients: map[*client]map[string]bool{}, adapters: map[string]harness.ProviderAdapter{"pi": harness.PiAdapter{Command: "pi", Ledger: harness.NewProcessLedger(db)}, "opencode": harness.OpenCodeProfile(harness.NewProcessLedger(db))}}
+	return &Daemon{ctx: ctx, db: db, changed: make(chan struct{}), actors: map[string]*SessionActor{}, clients: map[*client]map[string]bool{}, adapters: map[string]harness.ProviderAdapter{"pi": harness.PiAdapter{Command: "pi", Ledger: harness.NewProcessLedger(db)}, "opencode": harness.OpenCodeProfile(harness.NewProcessLedger(db)), "codex": harness.CodexProfile(harness.NewProcessLedger(db))}}
 }
 func (d *Daemon) emitLocked(thread, method string, payload any) {
 	m := harness.Object{"jsonrpc": "2.0", "method": method, "params": payload}

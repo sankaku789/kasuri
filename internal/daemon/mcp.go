@@ -62,9 +62,9 @@ func schema(properties harness.Object, required ...string) harness.Object {
 var str = harness.Object{"type": "string", "minLength": 1}
 var mcpTools = []mcpTool{
 	{"list_harnesses", "List available harnesses and capabilities.", schema(harness.Object{})},
-	{"list_models", "List configured model IDs for a target harness in the current workspace. Use the exact id including provider prefix for delegate_task. Reasoning support is reported when available.", schema(harness.Object{"harness": str}, "harness")},
+	{"list_models", "List configured model IDs for a target harness in the current workspace. Use the exact id returned by list_models for delegate_task. Reasoning support is reported when available.", schema(harness.Object{"harness": str}, "harness")},
 	{"list_threads", "List threads on this daemon.", schema(harness.Object{"include_archived": harness.Object{"type": "boolean"}})},
-	{"delegate_task", "Start a subordinate session in the same directory. Inherits parent permissions across harnesses. Use read_only for inspection or no_tools for text only; never request broader permissions. Cross-harness model and reasoning are not inherited. Use list_models for exact model IDs.", schema(harness.Object{"harness": str, "prompt": str, "cwd": str, "model": str, "reasoning": harness.Object{"enum": reasoningLevels}, "permission_mode": harness.Object{"enum": []string{"default", "read_only", "no_tools"}}, "handoff": schema(harness.Object{"goal": str, "summary": str, "workspace_refs": harness.Object{"type": "array", "items": str}}, "goal", "summary")}, "prompt", "handoff")},
+	{"delegate_task", "Start a subordinate session in the same directory. Inherits parent permissions across harnesses. Use read_only for inspection or no_tools for text only; never request broader permissions. Cross-harness model and reasoning are not inherited. Use list_models for exact model IDs.", schema(harness.Object{"harness": str, "prompt": str, "cwd": str, "model": str, "reasoning": harness.Object{"enum": codexReasoningLevels}, "permission_mode": harness.Object{"enum": []string{"default", "read_only", "no_tools"}}, "handoff": schema(harness.Object{"goal": str, "summary": str, "workspace_refs": harness.Object{"type": "array", "items": str}}, "goal", "summary")}, "prompt", "handoff")},
 	{"send_message", "Send a bounded prompt to another thread. A different permission context needs user approval.", schema(harness.Object{"target_thread_id": str, "message": str}, "target_thread_id", "message")},
 	{"wait_threads", "Wait for any or all listed threads, with cycle detection.", schema(harness.Object{"target_thread_ids": harness.Object{"type": "array", "items": str, "minItems": 1, "maxItems": maxActive}, "mode": harness.Object{"enum": []string{"all", "any"}}, "timeout_sec": harness.Object{"type": "integer", "minimum": 1, "maximum": 120}}, "target_thread_ids", "mode")},
 	{"get_thread_result", "Read a thread outcome and archive completed direct children.", schema(harness.Object{"target_thread_id": str, "include_tail_items": harness.Object{"type": "boolean"}}, "target_thread_id")},
@@ -112,8 +112,18 @@ func (d *Daemon) mcp(p json.RawMessage) (any, error) {
 			a = actor
 		}
 	}
-	if a == nil || a.closing || a.stopped || a.run == "" || (a.thread.Harness == "opencode" && (a.mcpNative == "" || a.mcpNative != in.SessionID)) {
+	if a == nil || a.closing || a.stopped || a.run == "" {
 		return nil, errors.New("invalid or inactive session token")
+	}
+	switch a.thread.Harness {
+	case "opencode":
+		if a.mcpNative == "" || a.mcpNative != in.SessionID {
+			return nil, errors.New("invalid or inactive session token")
+		}
+	case "codex":
+		if in.SessionID == "" || in.SessionID != a.thread.ID {
+			return nil, errors.New("invalid or inactive session token")
+		}
 	}
 	caller := a.thread
 
@@ -457,8 +467,12 @@ func mcpBridge(ctx context.Context, dir string, in io.Reader, out io.Writer) err
 			}
 			err := json.Unmarshal(r.Params, &req)
 			var result json.RawMessage
+			sessionID := req.Meta.SessionID
+			if sessionID == "" {
+				sessionID = os.Getenv("KASURI_MCP_SESSION_ID")
+			}
 			if err == nil {
-				result, err = callMCP(ctx, dir, token, req.Meta.SessionID, req.Name, req.Arguments)
+				result, err = callMCP(ctx, dir, token, sessionID, req.Name, req.Arguments)
 			}
 			message := string(result)
 			if err != nil {

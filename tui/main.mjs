@@ -594,7 +594,7 @@ input.onSubmit = (value) => {
         const result = await request(host, 'models.list', { thread_id: id });
         const rows = result.models.map((model) => `${model.id}${model.reasoning?.length ? ' (' + model.reasoning.join(', ') + ')' : ''}`);
         const levels = result.current_reasoning_levels?.join(', ');
-        if (host === current() && selected()?.id === id) diff = ['Use /settings model PROVIDER/ID', levels && `Current model reasoning levels: ${levels}`, ...rows].filter(Boolean).join('\n');
+        if (host === current() && selected()?.id === id) diff = ['Use /settings model <ID> with the exact ID shown below', levels && `Current model reasoning levels: ${levels}`, ...rows].filter(Boolean).join('\n');
       } else if (value === '/usage') {
         const result = await request(host, 'usage.get', { thread_id: id });
         if (host === current() && selected()?.id === id) diff = `${result.source} (${result.scope})\n${JSON.stringify(result.stats, null, 2)}`;

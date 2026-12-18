@@ -22,12 +22,16 @@ func TestACPProfiles(t *testing.T) {
 			t.Fatalf("capabilities: %v", caps)
 		}
 	}
-	for _, invalid := range []string{`{"pi":{"command":"override"}}`, `{"opencode":{"command":"override"}}`, `{"missing":{}}`, `not json`} {
+	for _, invalid := range []string{`{"pi":{"command":"override"}}`, `{"opencode":{"command":"override"}}`, `{"codex":{"command":"override"}}`, `{"missing":{}}`, `not json`} {
 		if d.addACPProfiles(invalid) == nil {
 			t.Errorf("accepted %s", invalid)
 		}
 	}
 	if applySettings(&store.Thread{Harness: "local", Permission: "no_tools"}, nil, nil, nil) == nil {
 		t.Fatal("cannot guarantee no_tools for an arbitrary agent")
+	}
+	caps := d.adapters["codex"].Capabilities()
+	if caps["name"] != "codex" || caps["protocol"] != "app-server" {
+		t.Fatalf("Codex capabilities: %v", caps)
 	}
 }

@@ -8,6 +8,22 @@ import (
 )
 
 var reasoningLevels = []string{"off", "minimal", "low", "medium", "high", "xhigh", "max"}
+var codexReasoningLevels = []string{"off", "minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"}
+
+func validReasoning(harnessName, value string) bool {
+	if harnessName == "codex" {
+		if len(value) > 64 {
+			return false
+		}
+		for _, r := range value {
+			if (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '_' && r != '-' {
+				return false
+			}
+		}
+		return value != ""
+	}
+	return slices.Contains(reasoningLevels, value)
+}
 
 // A child may narrow its parent's policy, never broaden it.
 func permissionRank(mode string) int {
@@ -40,7 +56,7 @@ func applySettings(t *store.Thread, model, reasoning, permission *string) error 
 		t.Model = *model
 	}
 	if reasoning != nil {
-		if *reasoning != "" && !slices.Contains(reasoningLevels, *reasoning) {
+		if *reasoning != "" && !validReasoning(t.Harness, *reasoning) {
 			return errors.New("invalid reasoning level")
 		}
 		t.Reasoning = *reasoning
@@ -58,6 +74,9 @@ func applySettings(t *store.Thread, model, reasoning, permission *string) error 
 		t.Permission = *permission
 	}
 	if (t.Permission == "no_tools" || t.Permission == "read_only") && t.Harness != "opencode" && t.Harness != "pi" {
+		if t.Harness == "codex" {
+			return errors.New("Codex cannot enforce " + t.Permission)
+		}
 		return errors.New("ACP profile cannot enforce " + t.Permission)
 	}
 	return nil
