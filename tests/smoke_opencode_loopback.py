@@ -30,7 +30,7 @@ def run(binary):
     ready, release = threading.Event(), threading.Event()
     first_tool = []
     outcomes = {}
-    denied = []
+    skill_results = []
     reads = []
     pi_tools = []
 
@@ -61,10 +61,10 @@ def run(binary):
                 else:
                     delta = {"role": "assistant", "tool_calls": [{"index": 0, "id": "call_read", "type": "function", "function": {"name": "read", "arguments": json.dumps({"path": str(root / "sample.txt")})}}]}
                     finish = "tool_calls"
-            elif any("DENY_FIXTURE" in str(m) for m in messages):
+            elif any("SKILL_FIXTURE" in str(m) for m in messages):
                 if results:
-                    denied.extend(results)
-                    delta = {"role": "assistant", "content": "denial verified"}
+                    skill_results.extend(results)
+                    delta = {"role": "assistant", "content": "skill check complete"}
                     finish = "stop"
                 else:
                     delta = {"role": "assistant", "tool_calls": [{"index": 0, "id": "call_denied", "type": "function", "function": {"name": "skill", "arguments": json.dumps({"id": "fixture"})}}]}
@@ -77,7 +77,11 @@ def run(binary):
                 delta = {"role": "assistant", "content": "loopback fixture complete"}
                 finish = "stop"
             else:
-                catalog = re.findall(r'tools\["(kasuri-[\w-]+)"\]\.list_harnesses', "\n".join(str(m["content"]) for m in messages))
+                # OpenCode 2.4.5+ can list only the namespace, without tool signatures.
+                prompt = "\n".join(str(m["content"]) for m in messages)
+                catalog = re.findall(r'tools\["(kasuri-[\w-]+)"\]\.list_harnesses', prompt)
+                if not catalog:
+                    catalog = re.findall(r'(?m)^\s*- (kasuri-[\w-]+) \(\d+ tools?\b', prompt)
                 if not catalog or "execute" not in names:
                     self.send_error(400, "registration not visible in fixture")
                     return
@@ -161,6 +165,21 @@ def run(binary):
                 assert not failed, failed
                 return any(i["kind"] == "status" and i["payload"].get("status") == "turn_completed" for i in items)
 
+            def check_skill(permission):
+                skill_results.clear()
+                thread = start("SKILL_FIXTURE", permission)
+                await_value(lambda: completed(thread))
+                result = "\n".join(skill_results)
+                if permission == "default":
+                    # Prove the skill exists before accepting its absence in restricted modes.
+                    assert "PRIVATE_MARKER" in result, result
+                else:
+                    assert "PRIVATE_MARKER" not in result, result
+                    if "permission.rejected" not in result:
+                        error = json.loads(result)["error"]
+                        assert error["type"] == "tool.execution", error
+                        assert error["message"].startswith('No tool named "skill" is currently available.'), error
+
             try:
                 await_value((state / "kasuri.sock").is_socket)
                 first = start("OWN_FIXTURE")
@@ -181,16 +200,12 @@ def run(binary):
                 items = rpc("thread.timeline", thread_id=first)["items"]
                 assert any(i["kind"] == "assistant_message" and "loopback fixture complete" in i["payload"]["text"] for i in items), items
                 assert {"tool_call", "tool_result"} <= {i["kind"] for i in items}
-                restricted = start("DENY_FIXTURE", "no_tools")
-                await_value(lambda: completed(restricted))
-                assert "permission.rejected" in str(denied) and "PRIVATE_MARKER" not in str(denied), denied
+                check_skill("default")
+                check_skill("no_tools")
                 inspect = start("READ_ONLY_FIXTURE", "read_only")
                 await_value(lambda: completed(inspect))
                 assert "READ_FIXTURE_SUCCESS" in str(reads), reads
-                denied.clear()
-                check = start("DENY_FIXTURE", "read_only")
-                await_value(lambda: completed(check))
-                assert "permission.rejected" in str(denied) and "PRIVATE_MARKER" not in str(denied), denied
+                check_skill("read_only")
                 print("PASS: ACP, MCP isolation, Pi model discovery and delegation, read_only and no_tools")
             finally:
                 release.set()
