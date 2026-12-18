@@ -6,6 +6,7 @@ import { CombinedAutocompleteProvider, Editor, Key, SelectList, matchesKey, Proc
 
 import { connectionTargets } from './targets.mjs';
 import { runStatus } from './run-status.mjs';
+import { checkCommandHarness, parseInputCommand } from './commands.mjs';
 import { createTheme, markdownTheme, statusRole } from './theme.mjs';
 import { kasuriLogo } from './logo.mjs';
 import { SIDEBAR_HEADER_ROWS, renderSidebar, sidebarWindow } from './sidebar.mjs';
@@ -41,7 +42,7 @@ const input = new Editor(tui, {
   selectList: selectTheme,
 }, { autocompleteMaxVisible: 5 });
 input.setAutocompleteProvider(new CombinedAutocompleteProvider([
-  ['new', 'Create a thread: pi|opencode /cwd'], ['split', 'Pin or unpin a transcript'],
+  ['new', 'Create a thread: HARNESS /cwd'], ['split', 'Pin or unpin a transcript'],
   ['cancel', 'Cancel the running turn'], ['diff', 'View tracked Git changes'],
   ['tools', 'Toggle tool output'], ['sidebar', 'Toggle thread status sidebar'], ['models', 'Browse model choices'], ['usage', 'View usage'],
   ['settings', 'Update model, reasoning or permission'], ['review', 'Read the pending delivery request'],
@@ -224,6 +225,37 @@ async function createThread(host, harness, cwd, title) {
   if (host === current()) {
     threadIndex = Math.max(0, host.threads.findIndex((thread) => thread.id === created.id));
     await load(host, created.id);
+  }
+}
+async function sendExplicitCommand(host, thread, command, value) {
+  const id = thread.id;
+  checkCommandHarness(command, thread.harness);
+  if (host.sending.has(id)) throw new Error('A message is already being sent to this thread.');
+  const previous = host.retryDrafts.get(id);
+  const key = previous?.prompt === value ? previous.key : randomUUID();
+  host.sending.add(id);
+  host.retryDrafts.set(id, { prompt: value, key });
+  message = '';
+  tui.requestRender();
+  try {
+    const params = { thread_id: id, client_msg_id: key, command: command.command, input: value };
+    if (command.kind === 'skill') {
+      params.name = command.name;
+      params.args = command.args;
+    }
+    if (command.kind === 'compact' && command.args) params.args = command.args;
+    const receipt = await request(host, 'run.command', params);
+    host.receipts.set(id, receipt);
+    host.retryDrafts.delete(id);
+  } catch (error) {
+    const failure = /unknown method.*run\.command/i.test(error.message)
+      ? new Error('Explicit commands require a newer Kasuri daemon (run.command is unavailable).')
+      : error;
+    if (host === current() && selected()?.id === id && !input.getText()) input.setText(value);
+    throw failure;
+  } finally {
+    host.sending.delete(id);
+    tui.requestRender();
   }
 }
 function choose(title, items, accept) {
@@ -558,9 +590,10 @@ input.onSubmit = (value) => {
     }
     if (!value.trim()) return;
     if (host.phase !== 'online') throw new Error(`${host.target.name} is ${host.phase}; see the connection status above.`);
+    const explicit = parseInputCommand(value);
     if (value.startsWith('/new ')) {
       const [, harness, cwd] = value.match(/^\/new\s+(\S+)\s+(.+)$/) ?? [];
-      if (!cwd) throw new Error('Usage: /new pi|opencode /path');
+      if (!cwd) throw new Error('Usage: /new HARNESS /path');
       await createThread(host, harness, cwd);
     } else if (value.startsWith('!')) {
       const command = value.slice(1).trim();
@@ -574,6 +607,9 @@ input.onSubmit = (value) => {
         diff = `${header}\n\n${body}${result.truncated ? '\n… (output truncated)' : ''}`;
         message = `! ${result.command} exited ${result.exit_code} · Esc to return`;
       }
+    } else if (explicit) {
+      if (!id) throw new Error('Create a thread first');
+      await sendExplicitCommand(host, t, explicit, value);
     } else if (value === '/sidebar') {
       sidebarOpen = !sidebarOpen;
     } else {
@@ -594,7 +630,7 @@ input.onSubmit = (value) => {
         const result = await request(host, 'models.list', { thread_id: id });
         const rows = result.models.map((model) => `${model.id}${model.reasoning?.length ? ' (' + model.reasoning.join(', ') + ')' : ''}`);
         const levels = result.current_reasoning_levels?.join(', ');
-        if (host === current() && selected()?.id === id) diff = ['Use /settings model PROVIDER/ID', levels && `Current model reasoning levels: ${levels}`, ...rows].filter(Boolean).join('\n');
+        if (host === current() && selected()?.id === id) diff = ['Use /settings model <ID> with the exact ID shown below', levels && `Current model reasoning levels: ${levels}`, ...rows].filter(Boolean).join('\n');
       } else if (value === '/usage') {
         const result = await request(host, 'usage.get', { thread_id: id });
         if (host === current() && selected()?.id === id) diff = `${result.source} (${result.scope})\n${JSON.stringify(result.stats, null, 2)}`;

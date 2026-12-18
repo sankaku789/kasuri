@@ -38,6 +38,7 @@ type SessionActor struct {
 	handle       harness.SessionHandle
 	run          string
 	prompt       string
+	command      *harness.RunCommand
 	wake         chan struct{}
 	stop         chan struct{}
 	stopped      bool
@@ -57,7 +58,7 @@ type SessionActor struct {
 }
 
 func newDaemon(ctx context.Context, db *sql.DB) *Daemon {
-	return &Daemon{ctx: ctx, db: db, changed: make(chan struct{}), actors: map[string]*SessionActor{}, clients: map[*client]map[string]bool{}, adapters: map[string]harness.ProviderAdapter{"pi": harness.PiAdapter{Command: "pi", Ledger: harness.NewProcessLedger(db)}, "opencode": &harness.OpenCodeAdapter{Command: "opencode", Ledger: harness.NewProcessLedger(db)}}}
+	return &Daemon{ctx: ctx, db: db, changed: make(chan struct{}), actors: map[string]*SessionActor{}, clients: map[*client]map[string]bool{}, adapters: map[string]harness.ProviderAdapter{"pi": harness.PiAdapter{Command: "pi", Ledger: harness.NewProcessLedger(db)}, "opencode": harness.OpenCodeProfile(harness.NewProcessLedger(db)), "codex": harness.CodexProfile(harness.NewProcessLedger(db))}}
 }
 func (d *Daemon) emitLocked(thread, method string, payload any) {
 	m := harness.Object{"jsonrpc": "2.0", "method": method, "params": payload}
@@ -85,12 +86,20 @@ func (d *Daemon) stateLocked(a *SessionActor, state string) error {
 func (d *Daemon) send(thread, key, prompt string) (harness.Object, error) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	return d.sendLocked(thread, key, prompt)
+	return d.acceptLocked(thread, key, prompt, 0, nil)
+}
+func (d *Daemon) sendCommand(thread, key, prompt string, command *harness.RunCommand) (harness.Object, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.acceptLocked(thread, key, prompt, 0, command)
 }
 func (d *Daemon) sendLocked(thread, key, prompt string) (harness.Object, error) {
-	return d.sendWithHopLocked(thread, key, prompt, 0)
+	return d.acceptLocked(thread, key, prompt, 0, nil)
 }
 func (d *Daemon) sendWithHopLocked(thread, key, prompt string, hop int) (harness.Object, error) {
+	return d.acceptLocked(thread, key, prompt, hop, nil)
+}
+func (d *Daemon) acceptLocked(thread, key, prompt string, hop int, command *harness.RunCommand) (harness.Object, error) {
 	if d.ctx.Err() != nil {
 		return nil, d.ctx.Err()
 	}
@@ -101,7 +110,7 @@ func (d *Daemon) sendWithHopLocked(thread, key, prompt string, hop int) (harness
 	if err == nil {
 		var v harness.Object
 		_ = json.Unmarshal([]byte(original), &v)
-		if harness.StringAt(v, "text") != prompt {
+		if harness.StringAt(v, "text") != prompt || (v["explicit_command"] == true) != (command != nil) {
 			return nil, errors.New("client_msg_id already used for a different prompt")
 		}
 		t, e := d.thread(thread)
@@ -113,6 +122,12 @@ func (d *Daemon) sendWithHopLocked(thread, key, prompt string, hop int) (harness
 	t, err := d.thread(thread)
 	if err != nil {
 		return nil, err
+	}
+	if d.adapters[t.Harness] == nil {
+		return nil, errors.New("harness profile is not configured")
+	}
+	if command != nil && !commandSupported(d.adapters[t.Harness], command.Kind) {
+		return nil, commandUnsupportedError(command.Kind, t.Harness)
 	}
 	if t.Archived {
 		return nil, errors.New("thread is archived")
@@ -150,13 +165,17 @@ func (d *Daemon) sendWithHopLocked(thread, key, prompt string, hop int) (harness
 		}
 	}
 	run = uuid.NewString()
-	item, err := d.appendLocked(thread, run, key, "user_message", harness.Object{"text": prompt}, state)
+	payload := harness.Object{"text": prompt}
+	if command != nil {
+		payload["explicit_command"] = true
+	}
+	item, err := d.appendLocked(thread, run, key, "user_message", payload, state)
 	if err != nil {
 		return nil, err
 	}
 	if a == nil {
 		t.State = state
-		a = &SessionActor{thread: t, run: run, prompt: prompt, hop: hop, wake: make(chan struct{}, 1), stop: make(chan struct{}), done: make(chan struct{}), recheck: make(chan struct{}, 1), interactions: map[string]harness.Object{}}
+		a = &SessionActor{thread: t, run: run, prompt: prompt, command: command, hop: hop, wake: make(chan struct{}, 1), stop: make(chan struct{}), done: make(chan struct{}), recheck: make(chan struct{}, 1), interactions: map[string]harness.Object{}}
 		var released <-chan struct{}
 		if evict != nil {
 			evict.evicting = true
@@ -172,7 +191,7 @@ func (d *Daemon) sendWithHopLocked(thread, key, prompt string, hop int) (harness
 			d.runActor(a)
 		})
 	} else {
-		a.run, a.prompt, a.hop = run, prompt, hop
+		a.run, a.prompt, a.command, a.hop = run, prompt, command, hop
 		a.thread.State = state
 		a.wake <- struct{}{}
 	}
@@ -198,17 +217,11 @@ func (d *Daemon) runActor(a *SessionActor) {
 			return
 		}
 		thread := a.thread
-		if d.mcpDir != "" && thread.Permission != "no_tools" {
+		if d.mcpDir != "" && thread.Permission == "default" && d.adapters[thread.Harness].Capabilities()["mcp_injection"] == true {
 			a.token = uuid.NewString() + uuid.NewString()
 			thread.Token = a.token
 			thread.MCPDir = d.mcpDir
-			if thread.Harness == "opencode" {
-				a.mcpNative = thread.Native
-				if a.mcpNative == "" {
-					a.mcpNative = "ses_" + uuid.NewString()
-				}
-				thread.MCPNative = a.mcpNative
-			}
+			a.mcpNative = ""
 		}
 		d.mu.Unlock()
 		adapter := d.adapters[thread.Harness]
@@ -220,6 +233,7 @@ func (d *Daemon) runActor(a *SessionActor) {
 		d.mu.Lock()
 		a.handle = h
 		a.thread.Native = h.NativeSessionID()
+		a.mcpNative = a.thread.Native
 		_, err = d.db.Exec(`UPDATE threads SET native_session_id=? WHERE id=?`, a.thread.Native, id)
 		if err == nil && !a.stopped {
 			err = d.stateLocked(a, "running")
@@ -261,10 +275,17 @@ func (d *Daemon) runActor(a *SessionActor) {
 		}
 		sendCurrent := func() error {
 			d.mu.Lock()
-			run, prompt, stop := a.run, a.prompt, a.stopped
+			run, prompt, stop, command := a.run, a.prompt, a.stopped, a.command
 			d.mu.Unlock()
 			if stop {
 				return nil
+			}
+			if command != nil {
+				sender, ok := h.(harness.CommandSession)
+				if !ok {
+					return fmt.Errorf("%s does not support explicit commands", thread.Harness)
+				}
+				return sender.SendCommand(d.ctx, run, *command)
 			}
 			return h.SendTurn(run, prompt)
 		}
@@ -383,7 +404,7 @@ func (d *Daemon) runActor(a *SessionActor) {
 						event.Data["status"] = event.Kind
 						_, err = d.appendLocked(id, a.run, nil, "status", event.Data, "")
 						if err == nil {
-							a.run, a.prompt = "", ""
+							a.run, a.prompt, a.command = "", "", nil
 							err = settle()
 						}
 					}
@@ -434,6 +455,34 @@ func (d *Daemon) runActor(a *SessionActor) {
 
 func (d *Daemon) dispatch(c *client, method string, p json.RawMessage) (any, error) {
 	text := func(s string) error { return errors.New(s) }
+	if method == "run.command" {
+		var in struct {
+			ID          string `json:"thread_id"`
+			ClientMsgID string `json:"client_msg_id"`
+			Prompt      string `json:"prompt"`
+			Command     string `json:"command"`
+			Input       string `json:"input"`
+			Name        string `json:"name"`
+			Args        string `json:"args"`
+		}
+		if len(p) > 0 {
+			if err := json.Unmarshal(p, &in); err != nil {
+				return nil, err
+			}
+		}
+		input := in.Input
+		if input == "" && in.Prompt != "" {
+			input = in.Prompt
+		}
+		prompt, command, err := parseRunCommand(in.Command, input, in.Name, in.Args)
+		if err != nil {
+			return nil, err
+		}
+		if in.ID == "" || in.ClientMsgID == "" || prompt == "" {
+			return nil, text("thread_id, client_msg_id and command required")
+		}
+		return d.sendCommand(in.ID, in.ClientMsgID, prompt, command)
+	}
 	var in struct {
 		ID              string          `json:"thread_id"`
 		ClientVersion   string          `json:"client_version"`

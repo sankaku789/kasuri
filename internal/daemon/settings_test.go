@@ -67,3 +67,23 @@ func TestOpenCodeDenyAllCannotBeStrippedFromNativeSession(t *testing.T) {
 		t.Fatal("deny-all mode was silently removed")
 	}
 }
+
+func TestCodexSettingsAndRestrictions(t *testing.T) {
+	ultra, bad := "ultra", "bad level"
+	thread := store.Thread{Harness: "codex"}
+	if err := applySettings(&thread, nil, &ultra, nil); err != nil || thread.Reasoning != "ultra" {
+		t.Fatalf("codex reasoning: %+v %v", thread, err)
+	}
+	if err := applySettings(&thread, nil, &bad, nil); err == nil {
+		t.Fatal("accepted invalid codex reasoning")
+	}
+	pi := store.Thread{Harness: "pi"}
+	if err := applySettings(&pi, nil, &ultra, nil); err == nil {
+		t.Fatal("expanded Pi reasoning levels")
+	}
+	for _, mode := range []string{"read_only", "no_tools"} {
+		if err := applySettings(&thread, nil, nil, &mode); err == nil {
+			t.Fatalf("Codex accepted %s", mode)
+		}
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"kasuri/internal/harness"
 	"kasuri/internal/store"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -72,23 +73,75 @@ func TestMCPDelegationGuards(t *testing.T) {
 	if !child.Archived || !child.HandoffDelivered {
 		t.Fatal("child result not marked delivered")
 	}
-	d.adapters["opencode"] = &harness.OpenCodeAdapter{Command: "/nonexistent-opencode"}
-	over := harness.Object{"harness": "opencode", "permission_mode": "default", "prompt": "test", "handoff": harness.Object{"goal": "g", "summary": "s"}}
-	if _, err = call("test-token", "delegate_task", over); err == nil {
-		t.Fatal("cross-harness delegation raised the permission ceiling")
+	d.adapters["opencode"] = &harness.ACPAdapter{Name: "opencode", Command: "/nonexistent-opencode"}
+	d.adapters["custom"] = &harness.ACPAdapter{Name: "custom", Command: "/nonexistent"}
+	d.adapters["codex"] = &harness.CodexAdapter{Command: "/nonexistent-codex"}
+	for _, tc := range []struct{ parent, target, requested string }{
+		{"read_only", "opencode", "default"},
+		{"no_tools", "pi", "read_only"},
+		{"no_tools", "opencode", "default"},
+		{"default", "custom", "read_only"},
+		{"default", "pi", "unknown"},
+		{"default", "codex", "read_only"},
+		{"default", "codex", "no_tools"},
+	} {
+		d.actors[root.ID].thread.Permission = tc.parent
+		over := harness.Object{"harness": tc.target, "permission_mode": tc.requested, "prompt": "test", "handoff": harness.Object{"goal": "g", "summary": "s"}}
+		if _, err = call("test-token", "delegate_task", over); err == nil {
+			t.Fatalf("allowed invalid delegation %+v", tc)
+		}
 	}
+	d.actors[root.ID].thread.Permission = "default"
+	d.actors[root.ID].thread.Model = "pi-model"
+	d.actors[root.ID].thread.Reasoning = "high"
 	cross, err := call("test-token", "delegate_task", harness.Object{"harness": "opencode", "prompt": "test", "handoff": harness.Object{"goal": "g", "summary": "s"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	d.workers.Wait()
 	crossChild, err := d.thread(cross.(harness.Object)["child_thread_id"].(string))
-	if err != nil || crossChild.Harness != "opencode" || crossChild.Permission != "no_tools" || crossChild.Cwd != dir {
+	if err != nil || crossChild.Harness != "opencode" || crossChild.Permission != "default" || crossChild.Model != "" || crossChild.Reasoning != "" || crossChild.Cwd != dir {
 		t.Fatalf("cross-harness child: %+v %v", crossChild, err)
 	}
 	d.actors[root.ID].token = ""
 	if _, err = call("test-token", "list_threads", harness.Object{}); err == nil {
 		t.Fatal("revoked token accepted")
+	}
+}
+
+func TestMCPListModels(t *testing.T) {
+	dir := t.TempDir()
+	script := filepath.Join(dir, "pi")
+	if err := os.WriteFile(script, []byte(`#!/bin/sh
+test "$1" = "--list-models" && test -f ./workspace || exit 1
+echo 'provider model context max-out thinking images'
+echo 'openai-codex gpt-6-luna 272K 128K yes yes'
+`), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "workspace"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	d := newDaemon(t.Context(), nil)
+	d.adapters["pi"] = harness.PiAdapter{Command: script}
+	d.actors["parent"] = &SessionActor{thread: store.Thread{ID: "parent", Harness: "opencode", Cwd: dir}, token: "secret", run: "active", mcpNative: "native"}
+	call := func(target, id string) (any, error) {
+		data, _ := json.Marshal(harness.Object{"name": "list_models", "session_id": id, "token": "secret", "arguments": harness.Object{"harness": target}})
+		return d.mcp(data)
+	}
+	if _, err := call("pi", "foreign"); err == nil {
+		t.Fatal("allowed foreign session")
+	}
+	if _, err := call("unknown", "native"); err == nil {
+		t.Fatal("allowed unknown harness")
+	}
+	out, err := call("pi", "native")
+	if err != nil {
+		t.Fatal(err)
+	}
+	models := out.(harness.Object)["models"].([]harness.ModelChoice)
+	if len(models) != 1 || models[0].ID != "openai-codex/gpt-6-luna" || !models[0].SupportsReasoning {
+		t.Fatalf("wrong catalog: %+v", out)
 	}
 }
 
@@ -127,5 +180,84 @@ func TestPrivateDirectory(t *testing.T) {
 	}
 	if err := privateDir(p); err == nil {
 		t.Fatal(errors.New("accepted non-private socket directory"))
+	}
+}
+
+func TestCodexMCPRequiresThreadSessionID(t *testing.T) {
+	db, err := store.Open(filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	d := newDaemon(context.Background(), db)
+	root := store.Thread{ID: "codex-thread", Harness: "codex"}
+	actor := &SessionActor{thread: root, token: "correct-token", run: "active"}
+	d.actors[root.ID] = actor
+	call := func(token, session string) error {
+		p, _ := json.Marshal(harness.Object{"token": token, "session_id": session, "name": "list_harnesses"})
+		_, err := d.mcp(p)
+		return err
+	}
+	for _, pair := range [][2]string{{"wrong", "codex-thread"}, {"correct-token", "foreign"}, {"correct-token", ""}} {
+		if call(pair[0], pair[1]) == nil {
+			t.Fatalf("allowed credential pair: %v", pair)
+		}
+	}
+	if err = call("correct-token", "codex-thread"); err != nil {
+		t.Fatal(err)
+	}
+	actor.token = ""
+	if call("correct-token", "codex-thread") == nil {
+		t.Fatal("accepted revoked token")
+	}
+}
+
+func TestBridgeUsesCodexSessionEnv(t *testing.T) {
+	dir := t.TempDir()
+	socket := filepath.Join(dir, "kasuri.sock")
+	l, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer l.Close()
+	checked := make(chan error, 1)
+	go func() {
+		conn, err := l.Accept()
+		if err != nil {
+			checked <- err
+			return
+		}
+		defer conn.Close()
+		var req struct {
+			Params struct {
+				Token     string `json:"token"`
+				SessionID string `json:"session_id"`
+				Name      string `json:"name"`
+			} `json:"params"`
+		}
+		if err = json.NewDecoder(conn).Decode(&req); err == nil {
+			if req.Params.Token != "bridge-token" || req.Params.SessionID != "codex-thread" || req.Params.Name != "list_harnesses" {
+				err = errors.New("unexpected bridge request")
+			}
+		}
+		if err == nil {
+			_, err = conn.Write([]byte("{\"result\":{\"ok\":true}}\n"))
+		}
+		checked <- err
+	}()
+	t.Setenv("KASURI_MCP_TOKEN", "bridge-token")
+	t.Setenv("KASURI_MCP_SESSION_ID", "codex-thread")
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	in := strings.NewReader("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"list_harnesses\",\"arguments\":{}}}\n")
+	var out strings.Builder
+	if err = mcpBridge(ctx, dir, in, &out); err != nil {
+		t.Fatal(err)
+	}
+	if err = <-checked; err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), `"isError":false`) {
+		t.Fatalf("bridge output: %s", out.String())
 	}
 }

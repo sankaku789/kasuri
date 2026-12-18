@@ -165,6 +165,9 @@ func serve(ctx context.Context, dir string) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	d := newDaemon(ctx, db)
+	if err = d.addACPProfiles(os.Getenv("KASURI_ACP_PROFILES")); err != nil {
+		return err
+	}
 	d.mcpDir, err = writeMCPFile(dir)
 	if err != nil {
 		return err

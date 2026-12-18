@@ -15,7 +15,6 @@ type Thread struct {
 	Native              string `json:"-"`
 	Token               string `json:"-"`
 	MCPDir              string `json:"-"`
-	MCPNative           string `json:"-"`
 	State               string `json:"state"`
 	Recoverable         bool   `json:"recoverable"`
 	PendingInteractions int    `json:"pending_interactions"`
